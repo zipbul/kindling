@@ -20,8 +20,11 @@ describe('emitLowerCase', () => {
     expect(emitLowerCase({ trimSlash: false, lowerCase: false }, 'sp')).toBe('');
   });
 
-  it('emits an in-place toLowerCase assignment against the supplied var', () => {
-    expect(emitLowerCase({ trimSlash: false, lowerCase: true }, 'sp')).toContain('sp = sp.toLowerCase();');
+  it('emits a guarded ASCII-only fold against the supplied var (not String.toLowerCase)', () => {
+    const code = emitLowerCase({ trimSlash: false, lowerCase: true }, 'sp');
+    expect(code).toContain('/[A-Z]/');
+    expect(code).toContain('sp = sp.replace(');
+    expect(code).not.toContain('toLowerCase');
   });
 });
 
@@ -51,5 +54,12 @@ describe('buildPathNormalizer', () => {
   it('applies trim and lowerCase together (trim happens before lower)', () => {
     const norm = buildPathNormalizer({ trimSlash: true, lowerCase: true });
     expect(norm('/Health/')).toBe('/health');
+  });
+
+  it('folds ASCII only, leaving non-ASCII untouched and length unchanged', () => {
+    const norm = buildPathNormalizer({ trimSlash: false, lowerCase: true });
+    // `İ`.toLowerCase() is length-changing (2 code units); ASCII fold must leave it intact.
+    expect(norm('/İ/X')).toBe('/İ/x');
+    expect(norm('/İ/X')).toHaveLength('/İ/X'.length);
   });
 });

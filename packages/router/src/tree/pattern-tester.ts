@@ -7,7 +7,8 @@ type PatternTesterFn = (value: string) => TesterResult;
 
 const DIGIT_PATTERNS = new Set(['\\d+', '\\d{1,}', '[0-9]+', '[0-9]{1,}']);
 const ALPHA_PATTERNS = new Set(['[a-zA-Z]+', '[A-Za-z]+']);
-const ALPHANUM_PATTERNS = new Set(['[A-Za-z0-9_\\-]+', '[A-Za-z0-9_-]+', '\\w+', '\\w{1,}', '[\\w-]+', '[\\w\\-]+']);
+const WORD_PATTERNS = new Set(['\\w+', '\\w{1,}']);
+const WORD_DASH_PATTERNS = new Set(['[A-Za-z0-9_\\-]+', '[A-Za-z0-9_-]+', '[\\w-]+', '[\\w\\-]+']);
 
 function buildPatternTester(source: string, compiled: RegExp): PatternTesterFn {
   if (source.length > 0) {
@@ -19,8 +20,12 @@ function buildPatternTester(source: string, compiled: RegExp): PatternTesterFn {
       return value => (isAlpha(value) ? TESTER_PASS : TESTER_FAIL);
     }
 
-    if (ALPHANUM_PATTERNS.has(source)) {
-      return value => (isAlphaNumericDash(value) ? TESTER_PASS : TESTER_FAIL);
+    if (WORD_PATTERNS.has(source)) {
+      return value => (isWord(value) ? TESTER_PASS : TESTER_FAIL);
+    }
+
+    if (WORD_DASH_PATTERNS.has(source)) {
+      return value => (isWordDash(value) ? TESTER_PASS : TESTER_FAIL);
     }
 
     if (source === '[^/]+') {
@@ -65,7 +70,26 @@ function isAlpha(value: string): boolean {
   return true;
 }
 
-function isAlphaNumericDash(value: string): boolean {
+function isWord(value: string): boolean {
+  if (!value.length) {
+    return false;
+  }
+
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const upper = code >= 65 && code <= 90;
+    const lower = code >= 97 && code <= 122;
+    const digit = code >= 48 && code <= 57;
+
+    if (!upper && !lower && !digit && code !== 95) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isWordDash(value: string): boolean {
   if (!value.length) {
     return false;
   }

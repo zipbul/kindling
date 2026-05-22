@@ -27,12 +27,10 @@ interface MethodRegistrySnapshot {
 export class MethodRegistry {
   private codeMap: Record<string, number> = Object.create(null) as Record<string, number>;
   private nextOffset: number;
-  private codeCount = 0;
 
   constructor() {
     for (const [method, offset] of DEFAULT_METHODS) {
       this.codeMap[method] = offset;
-      this.codeCount++;
     }
     this.nextOffset = DEFAULT_METHODS.length;
   }
@@ -59,16 +57,7 @@ export class MethodRegistry {
 
     const offset = this.nextOffset++;
     this.codeMap[method] = offset;
-    this.codeCount++;
     return offset;
-  }
-
-  get(method: string): number | undefined {
-    return this.codeMap[method];
-  }
-
-  get size(): number {
-    return this.codeCount;
   }
 
   getAllCodes(): ReadonlyArray<readonly [string, number]> {
@@ -93,13 +82,10 @@ export class MethodRegistry {
 
   restore(snapshot: MethodRegistrySnapshot): void {
     const fresh = Object.create(null) as Record<string, number>;
-    let count = 0;
     for (const [method, offset] of snapshot.entries) {
       fresh[method] = offset;
-      count++;
     }
     this.codeMap = fresh;
-    this.codeCount = count;
     this.nextOffset = snapshot.nextOffset;
   }
 }

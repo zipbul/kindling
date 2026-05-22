@@ -7,7 +7,7 @@ import type { PathPart, PatternTesterFn, SegmentNode, SegmentTreeUndoLog } from 
 import type { RouteParams, RouteValidationIssue, RouterErrorData } from '../types';
 import type { RouteMeta, CommitPlan } from './wildcard-prefix-index';
 
-import { OptionalParamDefaults, PathParser, expandOptional, MAX_OPTIONAL_SEGMENTS_PER_ROUTE } from '../builder';
+import { PathParser, expandOptional, MAX_OPTIONAL_SEGMENTS_PER_ROUTE } from '../builder';
 import { computePresentBitmask, createFactoryCache, getOrCreateSuperFactory } from '../codegen';
 import { RouterError } from '../error';
 import { decoder } from '../matcher';
@@ -64,7 +64,6 @@ interface BuildState<T> {
 class Registration<T> {
   private readonly methodRegistry: MethodRegistry;
   private readonly pathParser: PathParser;
-  private readonly optionalParamDefaults: OptionalParamDefaults;
   private readonly pendingRoutes: Array<PendingRoute<T>> = [];
 
   private snapshot: RegistrationSnapshot<T> | null = null;
@@ -73,10 +72,9 @@ class Registration<T> {
   private identityRegistry: IdentityRegistry | null = null;
   private routeIdCounter = 0;
 
-  constructor(methodRegistry: MethodRegistry, pathParser: PathParser, optionalParamDefaults: OptionalParamDefaults) {
+  constructor(methodRegistry: MethodRegistry, pathParser: PathParser) {
     this.methodRegistry = methodRegistry;
     this.pathParser = pathParser;
-    this.optionalParamDefaults = optionalParamDefaults;
   }
 
   isSealed(): boolean {
@@ -119,7 +117,6 @@ class Registration<T> {
     }
 
     const methodRegistrySnapshot = this.methodRegistry.snapshot();
-    const optionalDefaultsSnapshot = this.optionalParamDefaults.snapshot();
     const state = createBuildState<T>();
     const undo: SegmentTreeUndoLog = [];
     const omitBehavior = options.omitMissingOptional ?? true;
@@ -133,7 +130,7 @@ class Registration<T> {
     const issues = this.compileAllRoutes(state, undo, omitBehavior);
 
     if (issues.length > 0) {
-      this.abortBuild(undo, methodRegistrySnapshot, optionalDefaultsSnapshot, issues);
+      this.abortBuild(undo, methodRegistrySnapshot, issues);
     }
 
     this.sealed = true;
@@ -159,7 +156,7 @@ class Registration<T> {
       const handlerMark = state.handlers.length;
       const terminalMark = state.terminalHandlers.length;
       const factoryMark = state.paramsFactories.length;
-      const optionalMark = this.optionalParamDefaults.snapshot();
+      const maxParamsMark = state.maxParamsObserved;
       const routeID = state.routeCounter++;
 
       const result = this.compileRoute(route, state, undo, routeID, factoryCache, omitBehavior, decoder);
@@ -171,7 +168,7 @@ class Registration<T> {
         state.isWildcardByTerminal.length = terminalMark;
         state.paramsFactories.length = factoryMark;
         state.presentBitmaskByTerminal.length = terminalMark;
-        this.optionalParamDefaults.restore(optionalMark);
+        state.maxParamsObserved = maxParamsMark;
         state.routeCounter--;
         issues.push({
           index: i,
@@ -195,12 +192,10 @@ class Registration<T> {
   private abortBuild(
     undo: SegmentTreeUndoLog,
     methodRegistrySnapshot: ReturnType<MethodRegistry['snapshot']>,
-    optionalDefaultsSnapshot: ReturnType<OptionalParamDefaults['snapshot']>,
     issues: RouteValidationIssue[],
   ): never {
     rollback(undo, 0);
     this.methodRegistry.restore(methodRegistrySnapshot);
-    this.optionalParamDefaults.restore(optionalDefaultsSnapshot);
     this.prefixIndex = null;
     this.identityRegistry = null;
 
@@ -336,7 +331,7 @@ class Registration<T> {
 
     const root = ensureSegmentTreeRoot(state, methodCode, undo);
     const hIdx = pushHandler(state, route.value, undo);
-    const expansion = expandOptional(parts, -1, this.optionalParamDefaults);
+    const expansion = expandOptional(parts);
 
     for (const expanded of expansion) {
       const prefixCheck = this.runPrefixIndexPlan(expanded.parts, methodCode, route, undo, hIdx, expanded.isOptionalExpansion);

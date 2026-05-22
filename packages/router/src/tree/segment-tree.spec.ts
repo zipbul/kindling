@@ -4,6 +4,7 @@ import type { PatternTesterFn } from './pattern-tester';
 import type { SegmentNode } from './segment-tree';
 import type { SegmentTreeUndoLog } from './undo';
 
+import { expectErrorData, expectErrorKind, expectNotErrorData, expectDefined } from '../../test/test-utils';
 import { PathPartType, WildcardOrigin } from '../tree';
 import { RouterErrorKind } from '../types';
 import {
@@ -61,10 +62,9 @@ describe('resolveOrCompileTester', () => {
   it('returns route-parse error data for an invalid regex pattern', () => {
     const out = resolveOrCompileTester({ name: 'id', pattern: '[unclosed' }, newCache(), newUndo());
     expect(isResolvedTesterError(out)).toBe(true);
-    if (isResolvedTesterError(out)) {
-      expect(out.kind).toBe(RouterErrorKind.RouteParse);
-      expect(out.message).toContain('Invalid regex');
-    }
+    const data = expectErrorData(out);
+    expect(data.kind).toBe(RouterErrorKind.RouteParse);
+    expect(data.message).toContain('Invalid regex');
   });
 });
 
@@ -103,10 +103,9 @@ describe('insertStaticSegments', () => {
     root.wildcardName = 'rest';
     root.wildcardOrigin = WildcardOrigin.Star;
     const out = insertStaticSegments(root, ['users'], newUndo());
-    expect(out).toHaveProperty('kind');
-    if ('kind' in out && out.kind === RouterErrorKind.RouteConflict) {
-      expect(out.conflictsWith).toBe('*rest');
-    }
+    const data = expectErrorData(out);
+    const conflict = expectErrorKind(data, RouterErrorKind.RouteConflict);
+    expect(conflict.conflictsWith).toBe('*rest');
   });
 });
 
@@ -132,11 +131,9 @@ describe('insertParamPart', () => {
     const undo = newUndo();
     const cache = newCache();
     const part = { type: PathPartType.Param as const, name: 'id', pattern: null, optional: false };
-    const a = insertParamPart(root, part, cache, 0, undo);
-    const b = insertParamPart(root, part, cache, 0, undo);
-    if ('node' in a && 'node' in b) {
-      expect(a.node).toBe(b.node);
-    }
+    const a = expectNotErrorData(insertParamPart(root, part, cache, 0, undo));
+    const b = expectNotErrorData(insertParamPart(root, part, cache, 0, undo));
+    expect(a.node).toBe(b.node);
     expect(undo).toHaveLength(1);
   });
 
@@ -152,10 +149,9 @@ describe('insertParamPart', () => {
       0,
       newUndo(),
     );
-    expect(out).toHaveProperty('kind');
-    if ('kind' in out && out.kind === RouterErrorKind.RouteConflict) {
-      expect(out.conflictsWith).toBe('*rest');
-    }
+    const data = expectErrorData(out);
+    const conflict = expectErrorKind(data, RouterErrorKind.RouteConflict);
+    expect(conflict.conflictsWith).toBe('*rest');
   });
 });
 
@@ -182,10 +178,8 @@ describe('attachWildcardTerminal', () => {
       9,
       newUndo(),
     );
-    expect(out).toBeDefined();
-    if (out) {
-      expect(out.kind).toBe(RouterErrorKind.RouteConflict);
-    }
+    const data = expectDefined(out);
+    expect(data.kind).toBe(RouterErrorKind.RouteConflict);
   });
 
   it('returns route-duplicate when an existing wildcard has the same name', () => {
@@ -199,10 +193,8 @@ describe('attachWildcardTerminal', () => {
       9,
       newUndo(),
     );
-    expect(out).toBeDefined();
-    if (out) {
-      expect(out.kind).toBe(RouterErrorKind.RouteDuplicate);
-    }
+    const data = expectDefined(out);
+    expect(data.kind).toBe(RouterErrorKind.RouteDuplicate);
   });
 
   it('returns route-conflict when a paramChild already occupies the position', () => {
@@ -221,10 +213,8 @@ describe('attachWildcardTerminal', () => {
       9,
       newUndo(),
     );
-    expect(out).toBeDefined();
-    if (out) {
-      expect(out.kind).toBe(RouterErrorKind.RouteConflict);
-    }
+    const data = expectDefined(out);
+    expect(data.kind).toBe(RouterErrorKind.RouteConflict);
   });
 });
 
@@ -242,9 +232,7 @@ describe('attachStoreTerminal', () => {
     const node = createSegmentNode();
     node.store = 1;
     const out = attachStoreTerminal(node, 2, newUndo());
-    expect(out).toBeDefined();
-    if (out) {
-      expect(out.kind).toBe(RouterErrorKind.RouteDuplicate);
-    }
+    const data = expectDefined(out);
+    expect(data.kind).toBe(RouterErrorKind.RouteDuplicate);
   });
 });

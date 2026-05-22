@@ -1,6 +1,39 @@
 import { describe, expect, it } from 'bun:test';
 
 import { Router } from '../../src/router';
+import { expectMatch } from '../test-utils';
+
+type InterleaveProbe = { path: string; value: string; paramKey: string; param: string };
+
+const interleaveBuilders: ReadonlyArray<(i: number) => InterleaveProbe> = [
+  i => ({ path: `/users/${i}`, value: 'user', paramKey: 'id', param: String(i) }),
+  i => ({ path: `/posts/slug-${i}`, value: 'post', paramKey: 'slug', param: `slug-${i}` }),
+  i => ({ path: `/files/${i}/tail`, value: 'file', paramKey: 'path', param: `${i}/tail` }),
+];
+
+function interleaveProbe(i: number): InterleaveProbe {
+  return interleaveBuilders[i % interleaveBuilders.length]!(i);
+}
+
+async function interleavedMatch(r: Router<string>, probe: InterleaveProbe): Promise<{ value: string; param: string }> {
+  await Promise.resolve();
+  const m = expectMatch(r.match('GET', probe.path));
+  return { value: m.value, param: m.params[probe.paramKey]! };
+}
+
+const staticDynamicBuilders: ReadonlyArray<{ path: (i: number) => string; value: string }> = [
+  { path: () => '/health', value: 'static' },
+  { path: i => `/users/${i}`, value: 'dynamic' },
+];
+
+function staticDynamicProbe(i: number): { path: (i: number) => string; value: string } {
+  return staticDynamicBuilders[i % staticDynamicBuilders.length]!;
+}
+
+async function staticDynamicMatch(r: Router<string>, i: number): Promise<string> {
+  await Promise.resolve();
+  return expectMatch(r.match('GET', staticDynamicProbe(i).path(i))).value;
+}
 
 describe('router is safe under concurrent async match() calls (cooperative)', () => {
   it('handles 1000 interleaved Promise-wrapped match() calls without losing results', async () => {
@@ -10,35 +43,12 @@ describe('router is safe under concurrent async match() calls (cooperative)', ()
     r.add('GET', '/files/*path', 'file');
     r.build();
 
-    const tasks: Array<Promise<{ value: string; param: string }>> = [];
-    for (let i = 0; i < 1000; i++) {
-      tasks.push(
-        (async () => {
-          if (i % 7 === 0) {
-            await Promise.resolve();
-          }
-          const which = i % 3;
-          if (which === 0) {
-            const m = r.match('GET', `/users/${i}`)!;
-            return { value: m.value, param: m.params.id! };
-          } else if (which === 1) {
-            const m = r.match('GET', `/posts/slug-${i}`)!;
-            return { value: m.value, param: m.params.slug! };
-          }
-          const m = r.match('GET', `/files/${i}/tail`)!;
-          return { value: m.value, param: m.params.path! };
-        })(),
-      );
-    }
-
-    const results = await Promise.all(tasks);
+    const probes = Array.from({ length: 1000 }, (_, i) => interleaveProbe(i));
+    const results = await Promise.all(probes.map(probe => interleavedMatch(r, probe)));
 
     for (let i = 0; i < results.length; i++) {
-      const which = i % 3;
-      const expectedValue = which === 0 ? 'user' : which === 1 ? 'post' : 'file';
-      const expectedParam = which === 0 ? String(i) : which === 1 ? `slug-${i}` : `${i}/tail`;
-      expect(results[i]!.value).toBe(expectedValue);
-      expect(results[i]!.param).toBe(expectedParam);
+      expect(results[i]!.value).toBe(probes[i]!.value);
+      expect(results[i]!.param).toBe(probes[i]!.param);
     }
   });
 
@@ -49,20 +59,10 @@ describe('router is safe under concurrent async match() calls (cooperative)', ()
     r.build();
 
     const N = 500;
-    const tasks: Array<Promise<string>> = [];
+    const out = await Promise.all(Array.from({ length: N }, (_, i) => staticDynamicMatch(r, i)));
+
     for (let i = 0; i < N; i++) {
-      tasks.push(
-        (async () => {
-          if (i % 3 === 0) {
-            await Promise.resolve();
-          }
-          return i % 2 === 0 ? r.match('GET', '/health')!.value : r.match('GET', `/users/${i}`)!.value;
-        })(),
-      );
-    }
-    const out = await Promise.all(tasks);
-    for (let i = 0; i < N; i++) {
-      expect(out[i]).toBe(i % 2 === 0 ? 'static' : 'dynamic');
+      expect(out[i]).toBe(staticDynamicProbe(i).value);
     }
   });
 });
@@ -88,8 +88,8 @@ describe('built router exposes a read-only contract', () => {
     const r = new Router<string>();
     r.add('GET', '/health', 'h');
     r.build();
-    const a = r.match('GET', '/health')!;
-    const b = r.match('GET', '/health')!;
+    const a = expectMatch(r.match('GET', '/health'));
+    const b = expectMatch(r.match('GET', '/health'));
     expect(a).toBe(b);
     expect(Object.isFrozen(a)).toBe(true);
   });
@@ -98,7 +98,7 @@ describe('built router exposes a read-only contract', () => {
     const r = new Router<string>();
     r.add('GET', '/users/:id', 'u');
     r.build();
-    const m = r.match('GET', '/users/42')!;
+    const m = expectMatch(r.match('GET', '/users/42'));
     expect(Object.isFrozen(m.params)).toBe(true);
     expect(() => {
       (m.params as Record<string, unknown>)['injected'] = 'evil';

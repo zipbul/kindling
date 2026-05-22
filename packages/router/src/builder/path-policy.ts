@@ -79,12 +79,10 @@ function validatePathChars(path: string): Result<void, RouterErrorData> {
     }
 
     if (c === 0x3f) {
-      const prev = i > 0 ? path.charCodeAt(i - 1) : 0;
-      const isIdentChar =
-        (prev >= 0x30 && prev <= 0x39) || (prev >= 0x41 && prev <= 0x5a) || (prev >= 0x61 && prev <= 0x7a) || prev === 0x5f;
+      const segmentIsParam = path.charCodeAt(segStart) === 0x3a;
       const next = i + 1 < len ? path.charCodeAt(i + 1) : 0;
       const isSegEnd = next === 0 || next === CC_SLASH;
-      if (!isIdentChar || !isSegEnd) {
+      if (!segmentIsParam || !isSegEnd) {
         return err({
           kind: RouterErrorKind.PathQuery,
           message: `Path must not contain raw query '?' (use \`:name?\` decorator only): ${path}`,

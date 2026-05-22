@@ -42,7 +42,8 @@ describe('expandWildcardMethodRoutes — fans out * across registered methods', 
     expect(routes.length).toBe(7);
     const methods = routes.map(r => r.method).sort();
     expect(methods).toEqual(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT']);
-    expect(routes.every(r => r.path === '/x' && r.value === 'x')).toBe(true);
+    expect(routes.every(r => r.path === '/x')).toBe(true);
+    expect(routes.every(r => r.value === 'x')).toBe(true);
   });
 
   it('includes custom methods already registered in the registry', () => {

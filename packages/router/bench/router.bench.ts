@@ -216,6 +216,30 @@ summary(() => {
   });
 });
 
+const interleavedOptionalRouter = buildRouter([['GET', '/api/:v?/users/:id?', 1]]);
+
+summary(() => {
+  bench('interleaved optional: drop-middle (/api/users/5)', () => {
+    do_not_optimize(interleavedOptionalRouter.match('GET', '/api/users/5'));
+  });
+
+  bench('interleaved optional: full (/api/v1/users/5)', () => {
+    do_not_optimize(interleavedOptionalRouter.match('GET', '/api/v1/users/5'));
+  });
+});
+
+const optionalRegexRouter = buildRouter([['GET', '/x/:id(\\d+)?', 1]]);
+
+summary(() => {
+  bench('optional regex param: present (/x/42)', () => {
+    do_not_optimize(optionalRegexRouter.match('GET', '/x/42'));
+  });
+
+  bench('optional regex param: absent (/x)', () => {
+    do_not_optimize(optionalRegexRouter.match('GET', '/x'));
+  });
+});
+
 const multiMethodRouter = buildRouter([
   ['GET', '/api/resources/:id', 1],
   ['POST', '/api/resources/:id', 2],

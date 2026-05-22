@@ -10,25 +10,48 @@ import { printEnv } from './helpers';
 
 printEnv();
 
+type Route = [method: string, path: string, value: number];
+
 type Probe = {
   method: string;
   path: string;
   expect: { kind: 'no-match' } | { kind: 'match'; value: number; params?: Record<string, string> };
 };
 
-type Adapter = {
+type MatchResult = { value: number | undefined; params?: Record<string, string> };
+
+interface Adapter {
   name: string;
-  build: (routes: Array<[string, string, number]>) => any;
-  match: (router: any, method: string, path: string) => null | { value: any; params?: any };
-};
+  build: (routes: Route[]) => unknown;
+  match: (router: unknown, method: string, path: string) => MatchResult | null;
+}
+
+function defineAdapter<R>(adapter: {
+  name: string;
+  build: (routes: Route[]) => R;
+  match: (router: R, method: string, path: string) => MatchResult | null;
+}): Adapter {
+  return adapter as Adapter;
+}
+
+interface KoaFindResult {
+  handle: unknown;
+  params?: Array<{ key: string; value: string }>;
+}
+interface KoaTreeRouterWithFind {
+  on(method: string, path: string, handler: () => unknown, store: unknown): void;
+  find(method: string, path: string): KoaFindResult | null;
+}
+
+type HonoMatch = [Array<[number, Record<string, number>]>, unknown[]] | undefined;
 
 const adapters: Adapter[] = [
-  {
+  defineAdapter({
     name: 'zipbul',
     build: rs => {
       const r = new Router<number>();
       for (const [m, p, v] of rs) {
-        r.add(m as any, p, v);
+        r.add(m, p, v);
       }
       r.build();
       return r;
@@ -37,25 +60,25 @@ const adapters: Adapter[] = [
       const out = r.match(m, p);
       return out === null ? null : { value: out.value, params: out.params };
     },
-  },
-  {
+  }),
+  defineAdapter({
     name: 'find-my-way',
     build: rs => {
       const r = FindMyWay({ ignoreTrailingSlash: true });
       for (const [m, p, v] of rs) {
-        r.on(m as any, p as string, () => v, v as any);
+        r.on(m as 'GET', p, () => v, v);
       }
       return r;
     },
     match: (r, m, p) => {
-      const out = r.find(m as any, p);
+      const out = r.find(m as 'GET', p);
       if (out === null) {
         return null;
       }
       return { value: out.store as number, params: out.params };
     },
-  },
-  {
+  }),
+  defineAdapter({
     name: 'rou3',
     build: rs => {
       const r = createRou3<number>();
@@ -72,8 +95,8 @@ const adapters: Adapter[] = [
       }
       return { value: out.data!, params: out.params };
     },
-  },
-  {
+  }),
+  defineAdapter({
     name: 'memoirist',
     build: rs => {
       const r = new Memoirist<number>();
@@ -89,11 +112,11 @@ const adapters: Adapter[] = [
       }
       return { value: out.store, params: out.params };
     },
-  },
-  {
+  }),
+  defineAdapter<KoaTreeRouterWithFind>({
     name: 'koa-tree-router',
     build: rs => {
-      const r = new KoaTreeRouter() as any;
+      const r = new KoaTreeRouter() as unknown as KoaTreeRouterWithFind;
       for (const [m, p, v] of rs) {
         r.on(m, p, () => v, { v });
       }
@@ -112,8 +135,8 @@ const adapters: Adapter[] = [
       }
       return { value: undefined, params };
     },
-  },
-  {
+  }),
+  defineAdapter({
     name: 'hono-trie',
     build: rs => {
       const r = new TrieRouter<number>();
@@ -123,14 +146,14 @@ const adapters: Adapter[] = [
       return r;
     },
     match: (r, m, p) => {
-      const result = r.match(m, p) as any;
+      const result = r.match(m, p) as unknown as HonoMatch;
       if (!result || !result[0] || result[0].length === 0) {
         return null;
       }
-      const handlerEntry = result[0][0];
-      const value = handlerEntry[0] as number;
-      const paramIdxMap = handlerEntry[1] as Record<string, number>;
-      const paramArr = result[1] as any;
+      const handlerEntry = result[0][0]!;
+      const value = handlerEntry[0];
+      const paramIdxMap = handlerEntry[1];
+      const paramArr = result[1];
       const params: Record<string, string> = {};
       if (paramIdxMap && paramArr) {
         for (const [k, idx] of Object.entries(paramIdxMap)) {
@@ -141,10 +164,13 @@ const adapters: Adapter[] = [
       }
       return { value, params };
     },
-  },
+  }),
 ];
 
-function deepEqualParams(a: Record<string, any> | undefined, b: Record<string, any> | undefined): boolean {
+function deepEqualParams(
+  a: Record<string, string | undefined> | undefined,
+  b: Record<string, string | undefined> | undefined,
+): boolean {
   if (a === undefined && b === undefined) {
     return true;
   }
@@ -167,10 +193,10 @@ function deepEqualParams(a: Record<string, any> | undefined, b: Record<string, a
   return true;
 }
 
-function runScenario(scenarioName: string, routes: Array<[string, string, number]>, probes: Probe[]): void {
+function runScenario(scenarioName: string, routes: Route[], probes: Probe[]): void {
   console.log(`\n=== scenario: ${scenarioName} (routes=${routes.length}, probes=${probes.length}) ===`);
   for (const a of adapters) {
-    let r: any;
+    let r: unknown;
     const buildStart = performance.now();
     try {
       r = a.build(routes);
@@ -184,7 +210,7 @@ function runScenario(scenarioName: string, routes: Array<[string, string, number
       fail = 0;
     const fails: string[] = [];
     for (const probe of probes) {
-      let res: any;
+      let res: MatchResult | null;
       try {
         res = a.match(r, probe.method, probe.path);
       } catch (e) {
@@ -206,7 +232,7 @@ function runScenario(scenarioName: string, routes: Array<[string, string, number
           continue;
         }
         const valueMatches = a.name === 'koa-tree-router' ? true : res.value === probe.expect.value;
-        const paramsMatch = deepEqualParams(res.params as any, probe.expect.params);
+        const paramsMatch = deepEqualParams(res.params, probe.expect.params);
         if (valueMatches && paramsMatch) {
           pass++;
         } else {

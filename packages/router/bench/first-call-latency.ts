@@ -23,6 +23,8 @@ function makeRouter(shape: Shape): Router<number> {
         r.add('GET', `/t${i}/u/:id/p/:pid`, i);
       }
       break;
+    default:
+      throw new Error(`unknown shape: ${String(shape)}`);
   }
   r.build();
   return r;
@@ -36,6 +38,8 @@ function pickHitPath(shape: Shape): string {
       return '/api/v1/r0';
     case 'param-medium':
       return '/t0/u/42/p/7';
+    default:
+      throw new Error(`unknown shape: ${String(shape)}`);
   }
 }
 

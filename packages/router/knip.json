@@ -1,7 +1,5 @@
 {
   "$schema": "https://unpkg.com/knip@latest/schema.json",
-  "entry": ["index.ts", "internal.ts", "src/**/*.spec.ts", "test/**/*.test.ts", "test/**/*.ts"],
-  "project": ["src/**/*.ts", "test/**/*.ts"],
-  "ignore": ["bench/**"],
-  "ignoreDependencies": ["@hattip/router", "find-my-way", "hono", "itty-router", "koa-tree-router", "memoirist", "radix3", "rou3"]
+  "entry": ["index.ts", "internal.ts", "src/**/*.spec.ts", "test/**/*.test.ts", "test/**/*.ts", "bench/**/*.ts"],
+  "project": ["src/**/*.ts", "test/**/*.ts", "bench/**/*.ts"]
 }

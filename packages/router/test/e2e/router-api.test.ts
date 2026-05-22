@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { RouterError } from '../../src/error';
 import { Router } from '../../src/router';
 import { MatchSource, RouterErrorKind } from '../../src/types';
-import { catchRouterError } from '../test-utils';
+import { catchRouterError, expectErrorKind } from '../test-utils';
 
 describe('Router<T>', () => {
   describe('happy path', () => {
@@ -43,7 +43,7 @@ describe('Router<T>', () => {
 
     it('should register and match all routes via addAll', () => {
       const router = new Router<string>();
-      const entries: Array<[any, string, string]> = [
+      const entries: Array<[string, string, string]> = [
         ['GET', '/a', 'a'],
         ['POST', '/b', 'b'],
       ];
@@ -245,7 +245,7 @@ describe('Router<T>', () => {
     });
 
     it("should store and return falsy values (0, '', false)", () => {
-      const router = new Router<any>();
+      const router = new Router<number | string | boolean>();
       router.add('GET', '/zero', 0);
       router.add('GET', '/empty', '');
       router.add('GET', '/false', false);
@@ -372,10 +372,8 @@ describe('Router<T>', () => {
       router.add('GET', '/c', 'c');
 
       const err = catchRouterError(() => router.build());
-      expect(err.data.kind).toBe(RouterErrorKind.RouteValidation);
-      if (err.data.kind === RouterErrorKind.RouteValidation) {
-        expect(err.data.errors).toHaveLength(2);
-      }
+      const data = expectErrorKind(err.data, RouterErrorKind.RouteValidation);
+      expect(data.errors).toHaveLength(2);
     });
 
     it('should succeed match after calling match before build (returns null, not error)', () => {
@@ -588,10 +586,8 @@ describe('Router<T>', () => {
       router.add('GET', '/a', 'dup2');
 
       const err = catchRouterError(() => router.build());
-      expect(err.data.kind).toBe(RouterErrorKind.RouteValidation);
-      if (err.data.kind === RouterErrorKind.RouteValidation) {
-        expect(err.data.errors[0]?.error.kind).toBe(err.data.errors[1]?.error.kind);
-      }
+      const data = expectErrorKind(err.data, RouterErrorKind.RouteValidation);
+      expect(data.errors[0]?.error.kind).toBe(data.errors[1]?.error.kind);
     });
 
     it('should return stable null for different non-existent paths', () => {
@@ -680,10 +676,8 @@ describe('Router<T>', () => {
       ]);
 
       const err = catchRouterError(() => router.build());
-      expect(err.data.kind).toBe(RouterErrorKind.RouteValidation);
-      if (err.data.kind === RouterErrorKind.RouteValidation) {
-        expect(err.data.errors[0]?.index).toBe(3);
-      }
+      const data = expectErrorKind(err.data, RouterErrorKind.RouteValidation);
+      expect(data.errors[0]?.index).toBe(3);
       expect(router.match('DELETE', '/third')).toBeNull();
     });
 

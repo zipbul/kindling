@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import type { PathPart } from '../tree';
 
+import { expectDefined } from '../../test/test-utils';
 import { MAX_OPTIONAL_SEGMENTS_PER_ROUTE } from '../builder';
 import { PathPartType, WildcardOrigin } from '../tree';
 import { RouterErrorKind } from '../types';
@@ -63,13 +64,10 @@ describe('checkDynamicRouteCaps', () => {
       ] as const,
       optionalCount: MAX_OPTIONAL_SEGMENTS_PER_ROUTE + 1,
     };
-    const out = checkDynamicRouteCaps({ path: '/x' }, shape);
-    expect(out).toBeDefined();
-    if (out) {
-      expect(out.kind).toBe(RouterErrorKind.RouteParse);
-      expect(out.message).toContain(String(shape.optionalCount));
-      expect(out.message).toContain(String(MAX_OPTIONAL_SEGMENTS_PER_ROUTE));
-    }
+    const out = expectDefined(checkDynamicRouteCaps({ path: '/x' }, shape));
+    expect(out.kind).toBe(RouterErrorKind.RouteParse);
+    expect(out.message).toContain(String(shape.optionalCount));
+    expect(out.message).toContain(String(MAX_OPTIONAL_SEGMENTS_PER_ROUTE));
   });
 
   it('rejects when capturing-segment count exceeds the 31-bit presentBitmask ceiling', () => {
@@ -79,13 +77,10 @@ describe('checkDynamicRouteCaps', () => {
       originalTypes: names.map(() => PathPartType.Param as const),
       optionalCount: 0,
     };
-    const out = checkDynamicRouteCaps({ path: '/x' }, shape);
-    expect(out).toBeDefined();
-    if (out) {
-      expect(out.kind).toBe(RouterErrorKind.RouteParse);
-      expect(out.message).toContain('32');
-      expect(out.message).toContain('31');
-    }
+    const out = expectDefined(checkDynamicRouteCaps({ path: '/x' }, shape));
+    expect(out.kind).toBe(RouterErrorKind.RouteParse);
+    expect(out.message).toContain('32');
+    expect(out.message).toContain('31');
   });
 
   it('accepts exactly 31 capturing segments at the boundary', () => {

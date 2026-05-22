@@ -2,6 +2,22 @@ import { describe, it, expect } from 'bun:test';
 
 import { Router } from '../../src/router';
 
+function classify(r: Router<number>, method: string, path: string): '200' | '405' | '404' {
+  const out = r.match(method, path);
+
+  if (out !== null) {
+    return '200';
+  }
+
+  const allowed = r.allowedMethods(path);
+
+  if (allowed.length === 0) {
+    return '404';
+  }
+
+  return '405';
+}
+
 describe('allowedMethods', () => {
   it('returns empty for completely unknown paths (404 territory)', () => {
     const r = new Router<number>();
@@ -131,24 +147,8 @@ describe('allowedMethods', () => {
     r.add('GET', '/api/users/:id', 1);
     r.build();
 
-    function classify(method: string, path: string): '200' | '405' | '404' {
-      const out = r.match(method as 'GET', path);
-
-      if (out !== null) {
-        return '200';
-      }
-
-      const allowed = r.allowedMethods(path);
-
-      if (allowed.length === 0) {
-        return '404';
-      }
-
-      return '405';
-    }
-
-    expect(classify('GET', '/api/users/42')).toBe('200');
-    expect(classify('POST', '/api/users/42')).toBe('405');
-    expect(classify('GET', '/nonexistent')).toBe('404');
+    expect(classify(r, 'GET', '/api/users/42')).toBe('200');
+    expect(classify(r, 'POST', '/api/users/42')).toBe('405');
+    expect(classify(r, 'GET', '/nonexistent')).toBe('404');
   });
 });

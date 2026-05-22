@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 
+import { firstBuildIssue } from '../../test/test-utils';
 import { Router } from '../router';
 import { RouterErrorKind } from '../types';
 
@@ -46,13 +47,8 @@ describe('32-method limit boundary', () => {
     for (let i = 0; i < 26; i++) {
       r.add(`CUSTOM${i}`, '/x', `h${i}`);
     }
-    let kind: string | undefined;
-    try {
-      r.build();
-    } catch (e: any) {
-      kind = e.data?.errors?.find((it: any) => it.error.kind === RouterErrorKind.MethodLimit)?.error.kind;
-    }
-    expect(kind).toBe(RouterErrorKind.MethodLimit);
+    const issue = firstBuildIssue(r);
+    expect(issue.kind).toBe(RouterErrorKind.MethodLimit);
   });
 });
 

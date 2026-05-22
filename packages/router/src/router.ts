@@ -4,7 +4,7 @@ import type { MatchCacheEntry, MatchConfig } from './codegen';
 import type { SegmentNode } from './tree';
 import type { MatchOutput, RouterOptions, RouterPublicApi } from './types';
 
-import { OptionalParamDefaults, PathParser } from './builder';
+import { PathParser } from './builder';
 import { RouterCache } from './cache';
 import { compileMatchFn } from './codegen';
 import { RouterError } from './error';
@@ -158,7 +158,6 @@ class Router<T = unknown> implements RouterPublicApi<T> {
         caseSensitive: routerOptions.pathCaseSensitive ?? true,
         ignoreTrailingSlash: routerOptions.ignoreTrailingSlash ?? true,
       }),
-      new OptionalParamDefaults(routerOptions.omitMissingOptional ?? true),
     );
     const cache: CacheContainers<T> = {
       hit: [],

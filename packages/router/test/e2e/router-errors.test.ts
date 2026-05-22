@@ -4,7 +4,11 @@ import { MAX_OPTIONAL_SEGMENTS_PER_ROUTE } from '../../src/builder/route-expand'
 import { RouterError } from '../../src/error';
 import { Router } from '../../src/router';
 import { RouterErrorKind } from '../../src/types';
-import { catchRouterError, firstBuildIssue } from '../test-utils';
+import { catchRouterError, expectErrorKind, firstBuildIssue } from '../test-utils';
+
+function isPutUnreachable(issue: { method: string; error: { kind: RouterErrorKind } }): boolean {
+  return issue.method === 'PUT' && issue.error.kind === RouterErrorKind.RouteUnreachable;
+}
 
 function fillMethodsToLimit(router: Router<string>): void {
   for (let i = 0; i < 25; i++) {
@@ -58,11 +62,9 @@ describe('Router<T> errors', () => {
     ]);
 
     const err = catchRouterError(() => router.build());
-    expect(err.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (err.data.kind === RouterErrorKind.RouteValidation) {
-      expect(err.data.errors[0]?.index).toBe(2);
-      expect(err.data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteDuplicate);
-    }
+    const data = expectErrorKind(err.data, RouterErrorKind.RouteValidation);
+    expect(data.errors[0]?.index).toBe(2);
+    expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteDuplicate);
   });
 
   it('should report first addAll entry failure during build validation', () => {
@@ -74,11 +76,9 @@ describe('Router<T> errors', () => {
     ]);
 
     const err = catchRouterError(() => router.build());
-    expect(err.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (err.data.kind === RouterErrorKind.RouteValidation) {
-      expect(err.data.errors[0]?.index).toBe(1);
-      expect(err.data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteDuplicate);
-    }
+    const data = expectErrorKind(err.data, RouterErrorKind.RouteValidation);
+    expect(data.errors[0]?.index).toBe(1);
+    expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteDuplicate);
   });
 
   it('should throw kind=RouterErrorKind.RouterSealed when addAll called after build', () => {
@@ -168,19 +168,14 @@ describe('Router<T> errors', () => {
     const r1 = new Router<string>();
     r1.build();
     const sealed = catchRouterError(() => r1.add('GET', '/x', 'x'));
-    expect(sealed.data.kind).toBe(RouterErrorKind.RouterSealed);
-    if (sealed.data.kind === RouterErrorKind.RouterSealed) {
-      expect(typeof sealed.data.suggestion).toBe('string');
-    }
+    const sealedData = expectErrorKind(sealed.data, RouterErrorKind.RouterSealed);
+    expect(typeof sealedData.suggestion).toBe('string');
 
     const r3 = new Router<string>();
     r3.add('GET', '/x', 'x');
     r3.add('GET', '/x', 'x2');
-    const dup = firstBuildIssue(r3);
-    expect(dup.kind).toBe(RouterErrorKind.RouteDuplicate);
-    if (dup.kind === RouterErrorKind.RouteDuplicate) {
-      expect(typeof dup.suggestion).toBe('string');
-    }
+    const dup = expectErrorKind(firstBuildIssue(r3), RouterErrorKind.RouteDuplicate);
+    expect(typeof dup.suggestion).toBe('string');
   });
 
   it('should throw route-unreachable for a second wildcard at a prefix that already has one (method-scoped)', () => {
@@ -269,11 +264,9 @@ describe('register-time rejections (former regression fixtures)', () => {
     router.add('GET', '/users/:id(^\\d+$)', 'anchored');
 
     const error = catchRouterError(() => router.build());
-    expect(error.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (error.data.kind === RouterErrorKind.RouteValidation) {
-      expect(error.data.errors).toHaveLength(1);
-      expect(error.data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteParse);
-    }
+    const data = expectErrorKind(error.data, RouterErrorKind.RouteValidation);
+    expect(data.errors).toHaveLength(1);
+    expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteParse);
   });
 
   it('rejects empty path segments at build time instead of silently remapping dynamic routes', () => {
@@ -282,10 +275,8 @@ describe('register-time rejections (former regression fixtures)', () => {
     router.add('GET', '/api//users/:id', 'handler');
 
     const error = catchRouterError(() => router.build());
-    expect(error.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (error.data.kind === RouterErrorKind.RouteValidation) {
-      expect(error.data.errors[0]?.error.kind).toBe(RouterErrorKind.PathEmptySegment);
-    }
+    const data = expectErrorKind(error.data, RouterErrorKind.RouteValidation);
+    expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.PathEmptySegment);
   });
 
   it('reports star expansion conflicts as aggregate build validation errors', () => {
@@ -295,12 +286,8 @@ describe('register-time rejections (former regression fixtures)', () => {
     router.add('*', '/files/*path', 'star');
 
     const error = catchRouterError(() => router.build());
-    expect(error.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (error.data.kind === RouterErrorKind.RouteValidation) {
-      expect(
-        error.data.errors.some(issue => issue.method === 'PUT' && issue.error.kind === RouterErrorKind.RouteUnreachable),
-      ).toBe(true);
-    }
+    const data = expectErrorKind(error.data, RouterErrorKind.RouteValidation);
+    expect(data.errors.some(isPutUnreachable)).toBe(true);
 
     const valid = new Router<string>();
     valid.add('PUT', '/files/*other', 'put-wild');
@@ -314,10 +301,8 @@ describe('register-time rejections (former regression fixtures)', () => {
     router.add('GET', '/leak/path/:id([z-a])', 'bad');
 
     const error = catchRouterError(() => router.build());
-    expect(error.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (error.data.kind === RouterErrorKind.RouteValidation) {
-      expect(error.data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteParse);
-    }
+    const data = expectErrorKind(error.data, RouterErrorKind.RouteValidation);
+    expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteParse);
     expect(router.match('GET', '/leak/path/value')).toBeNull();
   });
 
@@ -340,10 +325,8 @@ describe('register-time rejections (former regression fixtures)', () => {
     router.add('GET', '/a/:y', 'good');
 
     const error = catchRouterError(() => router.build());
-    expect(error.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (error.data.kind === RouterErrorKind.RouteValidation) {
-      expect(error.data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteParse);
-    }
+    const data = expectErrorKind(error.data, RouterErrorKind.RouteValidation);
+    expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteParse);
     expect(router.match('GET', '/a/value')).toBeNull();
 
     const valid = new Router<string>();

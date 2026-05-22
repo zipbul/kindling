@@ -10,23 +10,6 @@ describe('RouterCache', () => {
     expect(cache.get('/users')).toBe('handler');
   });
 
-  it('should return null when value was stored as null', () => {
-    const cache = new RouterCache<string>(10);
-    cache.set('/not-found', null);
-
-    expect(cache.get('/not-found')).toBeNull();
-  });
-
-  it('should return null (not undefined) for null-valued entry', () => {
-    const cache = new RouterCache<string>(5);
-    cache.set('/404', null);
-
-    const result = cache.get('/404');
-
-    expect(result).toBeNull();
-    expect(result).not.toBeUndefined();
-  });
-
   it('should return updated value after overwriting existing key', () => {
     const cache = new RouterCache<string>(10);
     cache.set('/users', 'v1');
@@ -125,11 +108,11 @@ describe('RouterCache', () => {
     expect(cache.get('/c')).toBe('c');
   });
 
-  it('should store and retrieve empty string key with null value', () => {
+  it('should store and retrieve an empty string key', () => {
     const cache = new RouterCache<string>(5);
-    cache.set('', null);
+    cache.set('', 'root');
 
-    expect(cache.get('')).toBeNull();
+    expect(cache.get('')).toBe('root');
   });
 
   it('should transition from empty to full to eviction overflow without error', () => {

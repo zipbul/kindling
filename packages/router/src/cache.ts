@@ -1,6 +1,6 @@
 interface CacheEntry<T> {
   key: string;
-  value: T | null;
+  value: T;
   used: boolean;
 }
 
@@ -23,7 +23,7 @@ export class RouterCache<T> {
     this.index = new Map();
   }
 
-  get(key: string): T | null | undefined {
+  get(key: string): T | undefined {
     const idx = this.index.get(key);
 
     if (idx === undefined) {
@@ -41,7 +41,7 @@ export class RouterCache<T> {
     return entry.value;
   }
 
-  set(key: string, value: T | null): void {
+  set(key: string, value: T): void {
     const existing = this.index.get(key);
 
     if (existing !== undefined) {

@@ -207,3 +207,32 @@ describe('handler value with falsy/undefined values', () => {
     expect(r.match('GET', '/empty')!.value).toBe('');
   });
 });
+
+describe('param immediately followed by *star wildcard (empty-tail capture)', () => {
+  it('/:p/*rest matches a single segment with empty rest', () => {
+    const r = new Router<number>();
+    r.add('GET', '/:p/*rest', 1);
+    r.build();
+
+    const m = r.match('GET', '/x');
+    expect(m).not.toBeNull();
+    expect(m!.params).toEqual({ p: 'x', rest: '' });
+  });
+
+  it('/:p/*rest captures the tail when present', () => {
+    const r = new Router<number>();
+    r.add('GET', '/:p/*rest', 1);
+    r.build();
+
+    expect(r.match('GET', '/x/y/z')!.params).toEqual({ p: 'x', rest: 'y/z' });
+  });
+
+  it('/:p(\\d+)/*rest honors the param tester on the empty-tail case', () => {
+    const r = new Router<number>();
+    r.add('GET', '/:p(\\d+)/*rest', 1);
+    r.build();
+
+    expect(r.match('GET', '/5')!.params).toEqual({ p: '5', rest: '' });
+    expect(r.match('GET', '/abc')).toBeNull();
+  });
+});

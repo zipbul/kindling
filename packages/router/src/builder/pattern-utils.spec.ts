@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test';
 
+import { expectObject } from '../../test/test-utils';
 import { normalizeParamPatternSource } from './pattern-utils';
 
 describe('normalizeParamPatternSource', () => {
@@ -10,25 +11,19 @@ describe('normalizeParamPatternSource', () => {
   it('rejects leading ^ anchor', () => {
     const result = normalizeParamPatternSource('^\\d+');
     expect(typeof result).toBe('object');
-    if (typeof result !== 'string') {
-      expect(result.reason).toBe('anchor');
-    }
+    expect(expectObject(result).reason).toBe('anchor');
   });
 
   it('rejects trailing $ anchor', () => {
     const result = normalizeParamPatternSource('\\d+$');
     expect(typeof result).toBe('object');
-    if (typeof result !== 'string') {
-      expect(result.reason).toBe('anchor');
-    }
+    expect(expectObject(result).reason).toBe('anchor');
   });
 
   it('rejects both anchors', () => {
     const result = normalizeParamPatternSource('^\\d+$');
     expect(typeof result).toBe('object');
-    if (typeof result !== 'string') {
-      expect(result.reason).toBe('anchor');
-    }
+    expect(expectObject(result).reason).toBe('anchor');
   });
 
   it('rejects pattern with only anchors', () => {

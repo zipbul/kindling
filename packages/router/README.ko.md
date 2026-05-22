@@ -226,6 +226,15 @@ router.add('GET', '/:lang?/docs', handler);
 | `true` (기본값)       | `{ lang: 'en' }` | `{}` (키 부재)                  |
 | `false`               | `{ lang: 'en' }` | `{ lang: undefined }` (키 존재) |
 
+선택적 파라미터에 정규식 제약을 함께 둘 수 있습니다:
+
+```typescript
+router.add('GET', '/x/:id(\\d+)?', handler);
+// /x/42  → { id: '42' }
+// /x     → omitMissingOptional 설정에 따라 present/absent
+// /x/abc → 매칭 안 됨 (\d+ 제약 실패)
+```
+
 ### 와일드카드
 
 URL의 나머지 부분 (슬래시 포함)을 캡처합니다. 와일드카드 값은 **퍼센트 디코딩되지 않습니다**. 의미 두 가지 + 표기 두 가지 — colon-form sugar (`:name+` / `:name*`)는 parse 시 거부됩니다:
@@ -263,12 +272,12 @@ new Router<string>({
 });
 ```
 
-| 옵션                  | 기본값 | 설명                                                                                                                 |
-| :-------------------- | :----- | :------------------------------------------------------------------------------------------------------------------- |
-| `ignoreTrailingSlash` | `true` | 등록/매치 시점에 trailing slash 1개 collapse — `/a`와 `/a/`가 같은 라우트로 해소. `false` 면 strict 매칭             |
-| `pathCaseSensitive`   | `true` | `/Users`와 `/users`가 다른 라우트                                                                                    |
-| `cacheSize`           | `1000` | 메서드당 hit 캐시 용량 (다음 2의 거듭제곱으로 올림; bounded approximate-LRU 축출). `[1, 2³⁰]` 범위의 양의 정수       |
-| `omitMissingOptional` | `true` | 누락된 선택적 `:name?` 세그먼트의 `params` 형태 — `true` 면 키 자체 생략, `false` 면 `params[name] = undefined` 기록 |
+| 옵션                  | 기본값 | 설명                                                                                                                                                                                                                                                                                                             |
+| :-------------------- | :----- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ignoreTrailingSlash` | `true` | 등록/매치 시점에 trailing slash 1개 collapse — `/a`와 `/a/`가 같은 라우트로 해소. `false` 면 strict 매칭                                                                                                                                                                                                         |
+| `pathCaseSensitive`   | `true` | `/Users`와 `/users`가 다른 라우트. `false`로 두면 대소문자 무시 매칭 — 케이스 폴딩은 라우트 선택에만 적용되고, 캡처된 param/wildcard 값은 원래 대소문자를 유지. 폴딩은 ASCII(`A`–`Z`) 전용이며, URL path의 non-ASCII는 percent-encoded로 들어오므로(RFC 3986/3987) 이로써 완전함; raw non-ASCII는 변형 없이 보존 |
+| `cacheSize`           | `1000` | 메서드당 hit 캐시 용량 (다음 2의 거듭제곱으로 올림; bounded approximate-LRU 축출). `[1, 2³⁰]` 범위의 양의 정수                                                                                                                                                                                                   |
+| `omitMissingOptional` | `true` | 누락된 선택적 `:name?` 세그먼트의 `params` 형태 — `true` 면 키 자체 생략, `false` 면 `params[name] = undefined` 기록                                                                                                                                                                                             |
 
 참고:
 

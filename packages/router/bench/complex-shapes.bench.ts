@@ -150,6 +150,8 @@ function buildZipbul(shape: Shape): Built | null {
               : HEAVY1K_REGEX_URL;
       return { match: u => r.match('GET', u), benchUrl };
     }
+    default:
+      return null;
   }
 }
 
@@ -234,6 +236,8 @@ function buildMemoirist(shape: Shape): Built | null {
               : HEAVY1K_REGEX_URL;
       return { match: u => r.find('GET', u), benchUrl };
     }
+    default:
+      return null;
   }
 }
 
@@ -308,6 +312,8 @@ function buildRou3(shape: Shape): Built | null {
               : HEAVY1K_REGEX_URL;
       return { match: u => findRoute(r, 'GET', u), benchUrl };
     }
+    default:
+      return null;
   }
 }
 

@@ -26,7 +26,7 @@ const TCHAR_TABLE = (() => {
 function isValidMethodToken(method: string): boolean {
   const len = method.length;
   for (let i = 0; i < len; i++) {
-    if (TCHAR_TABLE[method.charCodeAt(i)] === 0) {
+    if (TCHAR_TABLE[method.charCodeAt(i)] !== 1) {
       return false;
     }
   }

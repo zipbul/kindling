@@ -30,22 +30,64 @@ const paramNameArb = fc.array(fc.constantFrom(...ALPHA_CHARS), { minLength: 2, m
 
 const paramValueArb = fc.array(fc.constantFrom(...ALPHANUM_CHARS), { minLength: 1, maxLength: 20 }).map(chars => chars.join(''));
 
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
+
+function dedupeRoutes(
+  routes: ReadonlyArray<readonly [HttpMethod, string]>,
+): Array<{ method: HttpMethod; path: string; value: number }> {
+  const seen = new Set<string>();
+  const uniqueRoutes: Array<{ method: HttpMethod; path: string; value: number }> = [];
+  for (const [method, path] of routes) {
+    const key = `${method}:${path}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueRoutes.push({ method, path, value: uniqueRoutes.length });
+    }
+  }
+  return uniqueRoutes;
+}
+
+function expectMatchValue<T>(result: MatchOutput<T> | null, value: T): void {
+  expect(result).not.toBeNull();
+  const m = result!;
+  expect(m.value).toBe(value);
+}
+
+function expectMatchParams(result: MatchOutput<string> | null, paramNames: string[], paramValues: string[]): void {
+  expect(result).not.toBeNull();
+  const m = result!;
+  expect(m.value).toBe('handler');
+  for (let i = 0; i < paramNames.length; i++) {
+    expect(m.params[paramNames[i]!]).toBe(paramValues[i]);
+  }
+}
+
+function expectIdenticalMatches(results: Array<MatchOutput<string> | null>): void {
+  const first = results[0];
+  expect(first).not.toBeNull();
+  for (let i = 1; i < results.length; i++) {
+    const current = results[i];
+    expect(current).not.toBeNull();
+    expect(current!.value).toBe(first!.value);
+    expect(current!.params).toEqual(first!.params);
+  }
+}
+
+function expectFuzzMatchShape(result: MatchOutput<string> | null): void {
+  const checks = result === null ? [] : [result];
+  for (const m of checks) {
+    expect(m.value).toBeDefined();
+    expect(m.params).toBeDefined();
+    expect(m.meta).toBeDefined();
+  }
+}
+
 describe('Router — property-based tests', () => {
   describe('round-trip invariant', () => {
     it('any route added via add() -> build() -> match() returns the registered value', () => {
       fc.assert(
         fc.property(fc.array(fc.tuple(methodArb, staticPathArb), { minLength: 1, maxLength: 20 }), routes => {
-          const seen = new Set<string>();
-          const uniqueRoutes: Array<{ method: (typeof routes)[0][0]; path: string; value: number }> = [];
-
-          for (const [method, path] of routes) {
-            const key = `${method}:${path}`;
-
-            if (!seen.has(key)) {
-              seen.add(key);
-              uniqueRoutes.push({ method, path, value: uniqueRoutes.length });
-            }
-          }
+          const uniqueRoutes = dedupeRoutes(routes);
 
           const router = new Router<number>();
 
@@ -56,12 +98,7 @@ describe('Router — property-based tests', () => {
           router.build();
 
           for (const { method, path, value } of uniqueRoutes) {
-            const result = router.match(method, path);
-            expect(result).not.toBeNull();
-
-            if (result !== null) {
-              expect(result.value).toBe(value);
-            }
+            expectMatchValue(router.match(method, path), value);
           }
         }),
         { numRuns: 100 },
@@ -94,15 +131,7 @@ describe('Router — property-based tests', () => {
             router.build();
 
             const result = router.match('GET', concretePath);
-            expect(result).not.toBeNull();
-
-            if (result !== null) {
-              expect(result.value).toBe('handler');
-
-              for (let i = 0; i < paramNames.length; i++) {
-                expect(result.params[paramNames[i]!]).toBe(paramValues[i]);
-              }
-            }
+            expectMatchParams(result, paramNames, paramValues);
           },
         ),
         { numRuns: 100 },
@@ -125,18 +154,7 @@ describe('Router — property-based tests', () => {
             results.push(result);
           }
 
-          const first = results[0];
-          expect(first).not.toBeNull();
-
-          for (let i = 1; i < results.length; i++) {
-            const current = results[i];
-            expect(current).not.toBeNull();
-
-            if (first != null && current != null) {
-              expect(current.value).toBe(first.value);
-              expect(current.params).toEqual(first.params);
-            }
-          }
+          expectIdenticalMatches(results);
         }),
         { numRuns: 100 },
       );
@@ -157,18 +175,7 @@ describe('Router — property-based tests', () => {
             results.push(result);
           }
 
-          const first = results[0];
-          expect(first).not.toBeNull();
-
-          for (let i = 1; i < results.length; i++) {
-            const current = results[i];
-            expect(current).not.toBeNull();
-
-            if (first != null && current != null) {
-              expect(current.value).toBe(first.value);
-              expect(current.params).toEqual(first.params);
-            }
-          }
+          expectIdenticalMatches(results);
         }),
         { numRuns: 100 },
       );
@@ -187,13 +194,7 @@ describe('Router — property-based tests', () => {
       fc.assert(
         fc.property(fc.string({ unit: 'grapheme', minLength: 0, maxLength: 500 }), arbitraryPath => {
           try {
-            const result = router.match('GET', arbitraryPath);
-
-            if (result !== null) {
-              expect(result.value).toBeDefined();
-              expect(result.params).toBeDefined();
-              expect(result.meta).toBeDefined();
-            }
+            expectFuzzMatchShape(router.match('GET', arbitraryPath));
           } catch (e) {
             expect(e).toBeInstanceOf(RouterError);
             const err = e as RouterError;

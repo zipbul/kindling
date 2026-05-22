@@ -1,8 +1,17 @@
 import { isErr } from '@zipbul/result';
 import { describe, it, expect } from 'bun:test';
 
+import { expectErrData, expectErrorKind, expectOk } from '../test/test-utils';
 import { MethodRegistry } from './method-registry';
 import { RouterErrorKind } from './types';
+
+function codeOf(reg: MethodRegistry, method: string): number | undefined {
+  return reg.getCodeMap()[method];
+}
+
+function sizeOf(reg: MethodRegistry): number {
+  return reg.getAllCodes().length;
+}
 
 describe('MethodRegistry', () => {
   describe('happy path', () => {
@@ -40,24 +49,24 @@ describe('MethodRegistry', () => {
       expect(reg.getOrCreate('UNLOCK')).toBe(9);
     });
 
-    it('should return offset via get() for registered custom method', () => {
+    it('should expose the offset of a registered custom method in the code map', () => {
       const reg = new MethodRegistry();
       reg.getOrCreate('PROPFIND');
 
-      expect(reg.get('PROPFIND')).toBe(7);
+      expect(codeOf(reg, 'PROPFIND')).toBe(7);
     });
 
-    it('should return 7 for size on fresh instance', () => {
+    it('should report 7 registered codes on a fresh instance', () => {
       const reg = new MethodRegistry();
 
-      expect(reg.size).toBe(7);
+      expect(sizeOf(reg)).toBe(7);
     });
 
-    it('should increase size after custom method registration', () => {
+    it('should report one more registered code after custom method registration', () => {
       const reg = new MethodRegistry();
       reg.getOrCreate('PROPFIND');
 
-      expect(reg.size).toBe(8);
+      expect(sizeOf(reg)).toBe(8);
     });
   });
 
@@ -66,16 +75,14 @@ describe('MethodRegistry', () => {
       const reg = new MethodRegistry();
       const result = reg.getOrCreate('');
 
-      expect(isErr(result)).toBe(true);
-      if (isErr(result)) {
-        expect([RouterErrorKind.MethodEmpty, 'method-too-long', RouterErrorKind.MethodInvalidToken]).toContain(result.data.kind);
-      }
+      const data = expectErrData(result);
+      expect([RouterErrorKind.MethodEmpty, 'method-too-long', RouterErrorKind.MethodInvalidToken]).toContain(data.kind);
     });
 
-    it('should return undefined from get() for non-existent method', () => {
+    it('should expose no code in the map for a non-existent method', () => {
       const reg = new MethodRegistry();
 
-      expect(reg.get('NONEXISTENT')).toBeUndefined();
+      expect(codeOf(reg, 'NONEXISTENT')).toBeUndefined();
     });
 
     it('should accept arbitrarily long valid-tchar method names (no length cap; RFC 9110 §2.3)', () => {
@@ -83,14 +90,12 @@ describe('MethodRegistry', () => {
       const longName = 'X'.repeat(1000);
       const result = reg.getOrCreate(longName);
 
-      expect(isErr(result)).toBe(false);
-      if (!isErr(result)) {
-        expect(typeof result).toBe('number');
-        expect(reg.get(longName)).toBe(result);
-      }
+      const offset = expectOk(result);
+      expect(typeof offset).toBe('number');
+      expect(codeOf(reg, longName)).toBe(offset);
     });
 
-    it('should allow exactly 32 methods and all be accessible via get()', () => {
+    it('should allow exactly 32 methods and all be present in the code map', () => {
       const reg = new MethodRegistry();
 
       for (let i = 0; i < 25; i++) {
@@ -98,11 +103,11 @@ describe('MethodRegistry', () => {
         expect(isErr(result)).toBe(false);
       }
 
-      expect(reg.size).toBe(32);
+      expect(sizeOf(reg)).toBe(32);
 
-      expect(reg.get('GET')).toBe(0);
-      expect(reg.get('CUSTOM_0')).toBe(7);
-      expect(reg.get('CUSTOM_24')).toBe(31);
+      expect(codeOf(reg, 'GET')).toBe(0);
+      expect(codeOf(reg, 'CUSTOM_0')).toBe(7);
+      expect(codeOf(reg, 'CUSTOM_24')).toBe(31);
     });
 
     it('should assign offset 31 for the 32nd method (boundary)', () => {
@@ -119,8 +124,8 @@ describe('MethodRegistry', () => {
     it("should treat methods as case-sensitive ('get' ≠ 'GET')", () => {
       const reg = new MethodRegistry();
 
-      expect(reg.get('GET')).toBe(0);
-      expect(reg.get('get')).toBeUndefined();
+      expect(codeOf(reg, 'GET')).toBe(0);
+      expect(codeOf(reg, 'get')).toBeUndefined();
 
       const result = reg.getOrCreate('get');
       expect(result).toBe(7);
@@ -140,10 +145,7 @@ describe('MethodRegistry', () => {
 
       const result = reg.getOrCreate('OVERFLOW');
 
-      expect(isErr(result)).toBe(true);
-      if (isErr(result)) {
-        expect(result.data.kind).toBe(RouterErrorKind.MethodLimit);
-      }
+      expect(expectErrData(result).kind).toBe(RouterErrorKind.MethodLimit);
     });
 
     it('should include message in limit error', () => {
@@ -152,11 +154,9 @@ describe('MethodRegistry', () => {
 
       const result = reg.getOrCreate('OVERFLOW');
 
-      expect(isErr(result)).toBe(true);
-      if (isErr(result)) {
-        expect(typeof result.data.message).toBe('string');
-        expect(result.data.message.length).toBeGreaterThan(0);
-      }
+      const data = expectErrData(result);
+      expect(typeof data.message).toBe('string');
+      expect(data.message.length).toBeGreaterThan(0);
     });
 
     it('should include method field in limit error matching rejected method', () => {
@@ -165,19 +165,17 @@ describe('MethodRegistry', () => {
 
       const result = reg.getOrCreate('REJECTED_METHOD');
 
-      expect(isErr(result)).toBe(true);
-      if (isErr(result)) {
-        expect(result.data.method).toBe('REJECTED_METHOD');
-      }
+      const data = expectErrorKind(expectErrData(result), RouterErrorKind.MethodLimit);
+      expect(data.method).toBe('REJECTED_METHOD');
     });
 
-    it('should allow get() for existing methods after limit error', () => {
+    it('should keep existing method codes available after limit error', () => {
       const reg = new MethodRegistry();
       fillToMax(reg);
       reg.getOrCreate('OVERFLOW');
-      expect(reg.get('GET')).toBe(0);
-      expect(reg.get('CUSTOM_0')).toBe(7);
-      expect(reg.get('CUSTOM_24')).toBe(31);
+      expect(codeOf(reg, 'GET')).toBe(0);
+      expect(codeOf(reg, 'CUSTOM_0')).toBe(7);
+      expect(codeOf(reg, 'CUSTOM_24')).toBe(31);
     });
 
     it('should allow getOrCreate() for existing methods after limit error', () => {
@@ -193,22 +191,22 @@ describe('MethodRegistry', () => {
       expect(customResult).toBe(7);
     });
 
-    it('should return undefined from get() for method that caused limit error', () => {
+    it('should not retain a code for the method that caused the limit error', () => {
       const reg = new MethodRegistry();
       fillToMax(reg);
       reg.getOrCreate('OVERFLOW');
 
-      expect(reg.get('OVERFLOW')).toBeUndefined();
+      expect(codeOf(reg, 'OVERFLOW')).toBeUndefined();
     });
 
-    it('should not change size after limit error', () => {
+    it('should not change the registered-code count after limit error', () => {
       const reg = new MethodRegistry();
       fillToMax(reg);
 
-      expect(reg.size).toBe(32);
+      expect(sizeOf(reg)).toBe(32);
 
       reg.getOrCreate('OVERFLOW');
-      expect(reg.size).toBe(32);
+      expect(sizeOf(reg)).toBe(32);
     });
   });
 
@@ -230,12 +228,12 @@ describe('MethodRegistry', () => {
 
       reg.getOrCreate('PROPFIND');
       const offsetBefore = reg.getOrCreate('PROPFIND');
-      const sizeBefore = reg.size;
+      const sizeBefore = sizeOf(reg);
 
       reg.getOrCreate('PROPFIND');
 
       expect(reg.getOrCreate('PROPFIND')).toBe(offsetBefore);
-      expect(reg.size).toBe(sizeBefore);
+      expect(sizeOf(reg)).toBe(sizeBefore);
     });
 
     it('should keep two MethodRegistry instances fully independent', () => {
@@ -244,10 +242,10 @@ describe('MethodRegistry', () => {
 
       reg1.getOrCreate('PROPFIND');
 
-      expect(reg1.get('PROPFIND')).toBe(7);
-      expect(reg2.get('PROPFIND')).toBeUndefined();
-      expect(reg1.size).toBe(8);
-      expect(reg2.size).toBe(7);
+      expect(codeOf(reg1, 'PROPFIND')).toBe(7);
+      expect(codeOf(reg2, 'PROPFIND')).toBeUndefined();
+      expect(sizeOf(reg1)).toBe(8);
+      expect(sizeOf(reg2)).toBe(7);
     });
 
     it('should handle mixed: add custom → hit limit → getOrCreate existing → ok', () => {
@@ -270,7 +268,7 @@ describe('MethodRegistry', () => {
     it('should complete full lifecycle: construct → fill to 32 → hit limit → reads ok', () => {
       const reg = new MethodRegistry();
 
-      expect(reg.size).toBe(7);
+      expect(sizeOf(reg)).toBe(7);
 
       for (let i = 0; i < 25; i++) {
         const result = reg.getOrCreate(`M_${i}`);
@@ -278,15 +276,15 @@ describe('MethodRegistry', () => {
         expect(result).toBe(7 + i);
       }
 
-      expect(reg.size).toBe(32);
+      expect(sizeOf(reg)).toBe(32);
 
       const errResult = reg.getOrCreate('OVER');
       expect(isErr(errResult)).toBe(true);
 
-      expect(reg.get('GET')).toBe(0);
-      expect(reg.get('HEAD')).toBe(6);
-      expect(reg.get('M_0')).toBe(7);
-      expect(reg.get('M_24')).toBe(31);
+      expect(codeOf(reg, 'GET')).toBe(0);
+      expect(codeOf(reg, 'HEAD')).toBe(6);
+      expect(codeOf(reg, 'M_0')).toBe(7);
+      expect(codeOf(reg, 'M_24')).toBe(31);
     });
 
     it('should preserve default offsets after adding custom methods', () => {
@@ -300,7 +298,7 @@ describe('MethodRegistry', () => {
       expect(reg.getOrCreate('HEAD')).toBe(6);
     });
 
-    it('should remain consistent after error (get/getOrCreate still work)', () => {
+    it('should remain consistent after error (code map / getOrCreate still work)', () => {
       const reg = new MethodRegistry();
 
       for (let i = 0; i < 25; i++) {
@@ -310,20 +308,20 @@ describe('MethodRegistry', () => {
       reg.getOrCreate('FAIL_1');
       reg.getOrCreate('FAIL_2');
 
-      expect(reg.size).toBe(32);
-      expect(reg.get('GET')).toBe(0);
-      expect(reg.get('C_0')).toBe(7);
+      expect(sizeOf(reg)).toBe(32);
+      expect(codeOf(reg, 'GET')).toBe(0);
+      expect(codeOf(reg, 'C_0')).toBe(7);
       expect(reg.getOrCreate('C_0')).toBe(7);
     });
 
-    it('should transition get() from undefined to offset after getOrCreate', () => {
+    it('should transition a method code from absent to assigned after getOrCreate', () => {
       const reg = new MethodRegistry();
 
-      expect(reg.get('TRACE')).toBeUndefined();
+      expect(codeOf(reg, 'TRACE')).toBeUndefined();
 
       reg.getOrCreate('TRACE');
 
-      expect(reg.get('TRACE')).toBe(7);
+      expect(codeOf(reg, 'TRACE')).toBe(7);
     });
   });
 
@@ -337,17 +335,17 @@ describe('MethodRegistry', () => {
       expect(reg.getOrCreate('HEAD')).toBe(6);
     });
 
-    it('should return same offset and not change size for repeated custom getOrCreate', () => {
+    it('should return same offset and not change the count for repeated custom getOrCreate', () => {
       const reg = new MethodRegistry();
 
       expect(reg.getOrCreate('PROPFIND')).toBe(7);
-      expect(reg.size).toBe(8);
+      expect(sizeOf(reg)).toBe(8);
 
       expect(reg.getOrCreate('PROPFIND')).toBe(7);
-      expect(reg.size).toBe(8);
+      expect(sizeOf(reg)).toBe(8);
 
       expect(reg.getOrCreate('PROPFIND')).toBe(7);
-      expect(reg.size).toBe(8);
+      expect(sizeOf(reg)).toBe(8);
     });
 
     it('should return same error kind on repeated limit attempts', () => {
@@ -360,13 +358,8 @@ describe('MethodRegistry', () => {
       const r1 = reg.getOrCreate('A');
       const r2 = reg.getOrCreate('B');
 
-      expect(isErr(r1)).toBe(true);
-      expect(isErr(r2)).toBe(true);
-
-      if (isErr(r1) && isErr(r2)) {
-        expect(r1.data.kind).toBe(RouterErrorKind.MethodLimit);
-        expect(r2.data.kind).toBe(RouterErrorKind.MethodLimit);
-      }
+      expect(expectErrData(r1).kind).toBe(RouterErrorKind.MethodLimit);
+      expect(expectErrData(r2).kind).toBe(RouterErrorKind.MethodLimit);
     });
   });
 

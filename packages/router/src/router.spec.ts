@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test';
 
 import type { RouterOptions } from './types';
 
-import { catchRouterError } from '../test/test-utils';
+import { catchRouterError, expectErrorKind } from '../test/test-utils';
 import { RouterError } from './error';
 import { Router, validateCacheSize } from './router';
 import { MatchSource, RouterErrorKind } from './types';
@@ -176,11 +176,9 @@ describe('Router', () => {
       ]);
 
       const e = catchRouterError(() => r.build());
-      expect(e.data.kind).toBe(RouterErrorKind.RouteValidation);
-      if (e.data.kind === RouterErrorKind.RouteValidation) {
-        expect(e.data.errors[0]?.index).toBe(2);
-        expect(e.data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteDuplicate);
-      }
+      const data = expectErrorKind(e.data, RouterErrorKind.RouteValidation);
+      expect(data.errors[0]?.index).toBe(2);
+      expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteDuplicate);
     });
 
     it('should report method array duplicate during build validation', () => {
@@ -189,12 +187,9 @@ describe('Router', () => {
       r.add(['GET', 'POST'], '/x', 2);
 
       const e = catchRouterError(() => r.build());
-      expect(e.data.kind).toBe(RouterErrorKind.RouteValidation);
-      if (e.data.kind === RouterErrorKind.RouteValidation) {
-        expect(e.data.errors.some(issue => issue.method === 'GET' && issue.error.kind === RouterErrorKind.RouteDuplicate)).toBe(
-          true,
-        );
-      }
+      const data = expectErrorKind(e.data, RouterErrorKind.RouteValidation);
+      const getDuplicateKinds = data.errors.filter(issue => issue.method === 'GET').map(issue => issue.error.kind);
+      expect(getDuplicateKinds).toContain(RouterErrorKind.RouteDuplicate);
     });
   });
 
@@ -406,11 +401,9 @@ describe('Router', () => {
       r.add(['GET', 'POST'], '/x', 2);
 
       const e = catchRouterError(() => r.build());
-      expect(e.data.kind).toBe(RouterErrorKind.RouteValidation);
-      if (e.data.kind === RouterErrorKind.RouteValidation) {
-        expect(e.data.errors).toHaveLength(1);
-        expect(e.data.errors[0]?.method).toBe('GET');
-      }
+      const data = expectErrorKind(e.data, RouterErrorKind.RouteValidation);
+      expect(data.errors).toHaveLength(1);
+      expect(data.errors[0]?.method).toBe('GET');
       expect(r.match('POST', '/x')).toBeNull();
     });
   });

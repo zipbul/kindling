@@ -3,7 +3,12 @@ import { describe, it, expect } from 'bun:test';
 import { RouterError } from '../../src/error';
 import { Router } from '../../src/router';
 import { RouterErrorKind } from '../../src/types';
-import { firstBuildIssue } from '../test-utils';
+import { expectErrorKind, firstBuildIssue } from '../test-utils';
+
+function matchValue(r: Router<string>, path: string): string | null {
+  const got = r.match('GET', path);
+  return got === null ? null : got.value;
+}
 
 describe('subtreeShapesEqual: terminal-store presence (C-03/04/05/06)', () => {
   it('rejects factor when one tenant adds a mid-route terminal that other tenants do not have', () => {
@@ -162,9 +167,7 @@ describe('walker tier consistency — every applicable tier returns the same res
       c.register(r);
       r.build();
       for (const [path, expected] of c.probes) {
-        const got = r.match('GET', path);
-        const value = got === null ? null : got.value;
-        expect(value).toBe(expected);
+        expect(matchValue(r, path)).toBe(expected);
       }
     });
   }
@@ -229,13 +232,10 @@ describe('rollback after route validation failure (R1)', () => {
       }
       throw new Error('expected build to throw');
     };
-    const e1 = buildOnce();
-    const e2 = buildOnce();
-    if (e1.data.kind !== RouterErrorKind.RouteValidation || e2.data.kind !== RouterErrorKind.RouteValidation) {
-      throw new Error('expected route-validation kind');
-    }
-    expect(e1.data.errors.length).toBe(e2.data.errors.length);
-    expect(e1.data.errors[0]!.error.kind).toBe(e2.data.errors[0]!.error.kind);
+    const d1 = expectErrorKind(buildOnce().data, RouterErrorKind.RouteValidation);
+    const d2 = expectErrorKind(buildOnce().data, RouterErrorKind.RouteValidation);
+    expect(d1.errors.length).toBe(d2.errors.length);
+    expect(d1.errors[0]!.error.kind).toBe(d2.errors[0]!.error.kind);
   });
 });
 

@@ -63,6 +63,6 @@ export class MatchLayer {
       }
     }
 
-    return out;
+    return Object.freeze(out);
   }
 }

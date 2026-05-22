@@ -143,7 +143,7 @@ describe('pathCaseSensitive: false × route type', () => {
     expect(r.match('GET', '/HEALTH')!.value).toBe('h');
   });
 
-  it('single param: prefix is case-folded; param value is folded with the input', () => {
+  it('single param: prefix is case-folded for matching; param value keeps its original case', () => {
     const r = new Router<string>({ pathCaseSensitive: false });
     r.add('GET', '/Users/:id', 'u');
     r.build();
@@ -151,7 +151,7 @@ describe('pathCaseSensitive: false × route type', () => {
     const m = r.match('GET', '/USERS/AbC')!;
 
     expect(m.value).toBe('u');
-    expect(m.params.id).toBe('abc');
+    expect(m.params.id).toBe('AbC');
   });
 
   it('regex param: lowered input still passes the tester', () => {
@@ -161,6 +161,28 @@ describe('pathCaseSensitive: false × route type', () => {
     const m = r.match('GET', '/USERS/42')!;
     expect(m.value).toBe('val');
     expect(m.params.id).toBe('42');
+  });
+
+  it('wildcard: prefix is case-folded for matching; captured tail keeps its original case', () => {
+    const r = new Router<string>({ pathCaseSensitive: false });
+    r.add('GET', '/files/*path', 'f');
+    r.build();
+
+    const m = r.match('GET', '/FILES/A/Bc')!;
+
+    expect(m.value).toBe('f');
+    expect(m.params.path).toBe('A/Bc');
+  });
+
+  it('case-folding does not corrupt a captured value containing a length-changing non-ASCII char', () => {
+    const r = new Router<string>({ pathCaseSensitive: false });
+    r.add('GET', '/:id/x', 'h');
+    r.build();
+
+    const m = r.match('GET', '/İ/x')!;
+
+    expect(m.value).toBe('h');
+    expect(m.params.id).toBe('İ');
   });
 });
 
@@ -353,7 +375,7 @@ describe('triple combinations', () => {
     r.build();
 
     const present = r.match('GET', '/API/Products/42/')!;
-    expect(present.params.category).toBe('products');
+    expect(present.params.category).toBe('Products');
     expect(present.params.id).toBe('42');
 
     const absent = r.match('GET', '/api/tools')!;
@@ -363,18 +385,33 @@ describe('triple combinations', () => {
   });
 });
 
-describe('cache-key normalization collapses normalized-equal inputs to one entry', () => {
-  it('caseSensitive=false: two different-case inputs collapse to the same cache key', () => {
+describe('cache-key normalization (trailing-slash collapses; case-variants stay distinct)', () => {
+  it('caseSensitive=false: case-variant captured values are each correct (not served stale from cache)', () => {
     const r = new Router<string>({ pathCaseSensitive: false });
-    r.add('GET', '/users/:id', 'val');
+    r.add('GET', '/u/:id', 'v');
     r.build();
 
-    const first = r.match('GET', '/Users/123')!;
+    const first = r.match('GET', '/U/AbC')!;
     expect(first.meta.source).toBe(MatchSource.Dynamic);
+    expect(first.params.id).toBe('AbC');
 
-    const second = r.match('GET', '/USERS/123')!;
-    expect(second.meta.source).toBe(MatchSource.Cache);
-    expect(second.params.id).toBe('123');
+    // An identical repeated path must still cache-hit (the fix must not disable caching).
+    const repeat = r.match('GET', '/U/AbC')!;
+    expect(repeat.meta.source).toBe(MatchSource.Cache);
+    expect(repeat.params.id).toBe('AbC');
+
+    // A case-variant captured value must NOT be served stale from the prior entry.
+    const variant = r.match('GET', '/U/aBc')!;
+    expect(variant.params.id).toBe('aBc');
+  });
+
+  it('caseSensitive=false: case-variant wildcard tails are each correct (not served stale from cache)', () => {
+    const r = new Router<string>({ pathCaseSensitive: false });
+    r.add('GET', '/files/*path', 'f');
+    r.build();
+
+    expect(r.match('GET', '/Files/AbC')!.params.path).toBe('AbC');
+    expect(r.match('GET', '/Files/aBc')!.params.path).toBe('aBc');
   });
 
   it('ignoreTrailingSlash=true: trailing-slash and bare paths collapse to the same cache key', () => {
@@ -390,7 +427,7 @@ describe('cache-key normalization collapses normalized-equal inputs to one entry
     expect(second.value).toBe('val');
   });
 
-  it('case + ignoreTrailingSlash combined: a different-case + different-slash second input still cache-hits', () => {
+  it('case + ignoreTrailingSlash combined: trailing-slash still collapses, but case stays distinct', () => {
     const r = new Router<string>({
       pathCaseSensitive: false,
       ignoreTrailingSlash: true,
@@ -401,9 +438,15 @@ describe('cache-key normalization collapses normalized-equal inputs to one entry
     const first = r.match('GET', '/API/42/')!;
     expect(first.meta.source).toBe(MatchSource.Dynamic);
 
-    const second = r.match('GET', '/Api/42')!;
-    expect(second.meta.source).toBe(MatchSource.Cache);
-    expect(second.params.id).toBe('42');
+    // Same case, different slash → trailing-slash trimming still collapses to one entry.
+    const sameCase = r.match('GET', '/API/42')!;
+    expect(sameCase.meta.source).toBe(MatchSource.Cache);
+    expect(sameCase.params.id).toBe('42');
+
+    // Different case → a distinct cache entry with its own (correctly-cased) capture.
+    const otherCase = r.match('GET', '/Api/42')!;
+    expect(otherCase.meta.source).toBe(MatchSource.Dynamic);
+    expect(otherCase.params.id).toBe('42');
   });
 });
 

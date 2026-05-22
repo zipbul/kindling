@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test';
 
+import { expectErrorKind } from '../test/test-utils';
 import { RouterError } from './error';
 import { RouterErrorKind } from './types';
 
@@ -40,10 +41,9 @@ describe('RouterError', () => {
     expect(err.data.path).toBe('/users/:id/posts/:id');
     expect(err.data.method).toBe('GET');
 
-    if (err.data.kind === RouterErrorKind.ParamDuplicate) {
-      expect(err.data.segment).toBe('id');
-      expect(err.data.suggestion).toBe('Rename one of the :id parameters.');
-    }
+    const dup = expectErrorKind(err.data, RouterErrorKind.ParamDuplicate);
+    expect(dup.segment).toBe('id');
+    expect(dup.suggestion).toBe('Rename one of the :id parameters.');
   });
 
   it('should preserve data.registeredCount for addAll errors', () => {

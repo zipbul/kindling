@@ -95,6 +95,14 @@ function emitNormalize(cfg: NormalizeCfg, outVar: string): string {
     lines.push(trim);
   }
   const lower = emitLowerCase(cfg, outVar);
+  // `${outVar}Raw` is the trimmed-but-not-lowercased path. It serves two roles: it is the
+  // source for extracting captured param/wildcard values (so case-insensitive matching
+  // never mutates a capture), and it is the hit-cache key (so two case-variant inputs that
+  // fold to the same matching string still get distinct cache entries with their own
+  // captures, instead of one returning the other's stale params). ASCII lowercasing
+  // preserves length/offsets, so the same paramOffsets index both strings. With no
+  // lowercasing it aliases the matching string. Trailing-slash trimming applies to both.
+  lines.push(`var ${outVar}Raw = ${outVar};`);
   if (lower !== '') {
     lines.push(lower);
   }
@@ -133,7 +141,7 @@ function emitHitCacheProbe(): string {
   return `
     var hc = hitCacheByMethod[mc];
     if (hc !== undefined) {
-      var cached = hc.get(sp);
+      var cached = hc.get(spRaw);
       if (cached !== undefined) {
         return {
           value: cached.value,
@@ -176,12 +184,12 @@ function emitWalkerAndPack(cfg: MatchConfig<unknown>, singleMethod: SingleMethod
     var hIdx = terminalSlab[slabBase];
     var factory = paramsFactories[tIdx];
     var params = factory !== null
-      ? factory(terminalSlab[slabBase + 2], sp, matchState.paramOffsets)
+      ? factory(terminalSlab[slabBase + 2], spRaw, matchState.paramOffsets)
       : EMPTY_PARAMS;
 
     var val = handlers[hIdx];
     if (params !== EMPTY_PARAMS) Object.freeze(params);
-    hc.set(sp, { value: val, params: params });
+    hc.set(spRaw, { value: val, params: params });
     return {
       value: val,
       params: params,

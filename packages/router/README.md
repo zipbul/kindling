@@ -226,6 +226,15 @@ router.add('GET', '/:lang?/docs', handler);
 | `true` (default)      | `{ lang: 'en' }` | `{}` (key absent)                   |
 | `false`               | `{ lang: 'en' }` | `{ lang: undefined }` (key present) |
 
+An optional param can carry a regex constraint — combine the two:
+
+```typescript
+router.add('GET', '/x/:id(\\d+)?', handler);
+// /x/42  → { id: '42' }
+// /x     → present-or-absent per omitMissingOptional
+// /x/abc → no match (fails the \d+ constraint)
+```
+
 ### Wildcards
 
 Capture the rest of the URL, including slashes. Wildcard values are **not** percent-decoded. Two semantics, two distinct spellings — colon-form sugar (`:name+` / `:name*`) is rejected at parse time:
@@ -263,12 +272,12 @@ new Router<string>({
 });
 ```
 
-| Option                | Default | Description                                                                                                                                  |
-| :-------------------- | :------ | :------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ignoreTrailingSlash` | `true`  | Collapses one trailing slash on registration and at match time, so `/a` and `/a/` resolve to the same route. Set `false` for strict matching |
-| `pathCaseSensitive`   | `true`  | `/Users` and `/users` are different routes                                                                                                   |
-| `cacheSize`           | `1000`  | Per-method hit-cache capacity (rounded up to next power of two; bounded approximate-LRU eviction). Positive integer in `[1, 2³⁰]`            |
-| `omitMissingOptional` | `true`  | Shape of `params` when an optional `:name?` segment is missing — `true` drops the key, `false` writes `params[name] = undefined`             |
+| Option                | Default | Description                                                                                                                                                                                                                                                                                                                                         |
+| :-------------------- | :------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ignoreTrailingSlash` | `true`  | Collapses one trailing slash on registration and at match time, so `/a` and `/a/` resolve to the same route. Set `false` for strict matching                                                                                                                                                                                                        |
+| `pathCaseSensitive`   | `true`  | `/Users` and `/users` are different routes. Set `false` to match case-insensitively — case-folding affects route selection only; captured param/wildcard values keep their original case. Folding is ASCII-only (`A`–`Z`), which is complete for URL paths since non-ASCII arrives percent-encoded (RFC 3986/3987); raw non-ASCII is left untouched |
+| `cacheSize`           | `1000`  | Per-method hit-cache capacity (rounded up to next power of two; bounded approximate-LRU eviction). Positive integer in `[1, 2³⁰]`                                                                                                                                                                                                                   |
+| `omitMissingOptional` | `true`  | Shape of `params` when an optional `:name?` segment is missing — `true` drops the key, `false` writes `params[name] = undefined`                                                                                                                                                                                                                    |
 
 Notes:
 

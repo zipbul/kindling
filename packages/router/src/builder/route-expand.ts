@@ -1,22 +1,15 @@
 import type { PathPart } from '../tree';
 
 import { PathPartType } from '../tree';
-import { OptionalParamDefaults } from './optional-param-defaults';
 
 const MAX_OPTIONAL_SEGMENTS_PER_ROUTE = 4;
 
 interface ExpandedRoute {
   parts: PathPart[];
-  handlerIndex: number;
   isOptionalExpansion: boolean;
 }
 
-interface OptionalCollection {
-  indices: number[];
-  names: string[];
-}
-
-function expandOptional(parts: PathPart[], handlerIndex: number, optionalDefaults: OptionalParamDefaults): ExpandedRoute[] {
+function expandOptional(parts: PathPart[]): ExpandedRoute[] {
   let firstOptional = -1;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i]!;
@@ -26,48 +19,46 @@ function expandOptional(parts: PathPart[], handlerIndex: number, optionalDefault
     }
   }
   if (firstOptional === -1) {
-    return [{ parts, handlerIndex, isOptionalExpansion: false }];
+    return [{ parts, isOptionalExpansion: false }];
   }
 
-  const collection = collectOptionalIndices(parts, firstOptional);
-  optionalDefaults.record(handlerIndex, collection.names);
-  return enumerateExpansions(parts, handlerIndex, collection.indices);
+  const optionalIndices = collectOptionalIndices(parts, firstOptional);
+  return enumerateExpansions(parts, optionalIndices);
 }
 
-function collectOptionalIndices(parts: PathPart[], start: number): OptionalCollection {
+function collectOptionalIndices(parts: PathPart[], start: number): number[] {
   const indices: number[] = [];
-  const names: string[] = [];
 
   for (let i = start; i < parts.length; i++) {
     const part = parts[i]!;
 
     if (part.type === PathPartType.Param && part.optional) {
       indices.push(i);
-      names.push(part.name);
     }
   }
 
-  return { indices, names };
+  return indices;
 }
 
 function createStaticPart(value: string): PathPart {
   const body = value.length > 1 ? value.slice(1) : '';
-  const segments = body === '' ? [] : body.split('/');
+  const rawSegments = body === '' ? [] : body.split('/');
+  const segments = rawSegments.length > 0 && rawSegments[rawSegments.length - 1] === '' ? rawSegments.slice(0, -1) : rawSegments;
 
   return { type: PathPartType.Static, value, segments };
 }
 
-function enumerateExpansions(parts: PathPart[], handlerIndex: number, optionalIndices: number[]): ExpandedRoute[] {
+function enumerateExpansions(parts: PathPart[], optionalIndices: number[]): ExpandedRoute[] {
   const result: ExpandedRoute[] = [];
 
   const fullParts = parts.map(p => (p.type === PathPartType.Param && p.optional ? { ...p, optional: false } : p));
-  result.push({ parts: fullParts, handlerIndex, isOptionalExpansion: false });
+  result.push({ parts: fullParts, isOptionalExpansion: false });
 
   for (let bit = 1; bit < 1 << optionalIndices.length; bit++) {
     const filtered = filterDroppedSegments(parts, optionalIndices, bit);
     const merged = mergeStaticParts(filtered);
     const variantParts = merged.length > 0 ? merged : [createStaticPart('/')];
-    result.push({ parts: variantParts, handlerIndex, isOptionalExpansion: true });
+    result.push({ parts: variantParts, isOptionalExpansion: true });
   }
 
   return result;
@@ -121,7 +112,7 @@ function mergeStaticParts(parts: PathPart[]): PathPart[] {
       if (prev.type === PathPartType.Static) {
         let merged = prev.value + part.value;
 
-        merged = merged.replace(/\/\//g, '/');
+        merged = merged.replace(/\/{2,}/g, '/');
         result[result.length - 1] = createStaticPart(merged);
 
         continue;

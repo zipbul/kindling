@@ -336,7 +336,29 @@ ${inner}
   if (next.store !== null) {
     code += emitStrictTerminal(ctx, posVar, slashVar, testerCheck, next.store);
   }
+  if (next.wildcardStore !== null && next.wildcardOrigin === WildcardOrigin.Star) {
+    code += emitStarWildcardEmptyTail(ctx, posVar, slashVar, testerCheck, next.wildcardStore);
+  }
   return code;
+}
+
+function emitStarWildcardEmptyTail(
+  ctx: EmitContext,
+  posVar: string,
+  slashVar: string,
+  testerCheck: string,
+  wildcardStoreIdx: number,
+): string {
+  const flush = emitFlushPendingWrites(ctx.pendingParams, [
+    [posVar, 'len'],
+    ['len', 'len'],
+  ]);
+  return `
+    if (${slashVar} === -1 && ${posVar} < len) {
+      ${testerCheck}
+      ${flush}state.handlerIndex = ${wildcardStoreIdx};
+      return true;
+    }`;
 }
 
 function emitTesterCheck(testerIdx: number, posVar: string, slashVar: string): string {

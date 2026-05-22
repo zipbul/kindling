@@ -226,11 +226,11 @@ describe('compileMatchFn — mixed (dynamic walker + cache + slab unpack)', () =
     expect(out!.params.id).toBe('42');
   });
 
-  it('applies lowerCase normalization before the walker dispatch', () => {
+  it('applies lowerCase normalization for matching but keeps the captured value original-case', () => {
     const match = compileMatchFn(dynamicCfg({ lowerCase: true }));
     const out = match('GET', '/X/AB');
     expect(out).not.toBeNull();
-    expect(out!.params.id).toBe('ab');
+    expect(out!.params.id).toBe('AB');
   });
 
   it('returns null when the walker rejects', () => {

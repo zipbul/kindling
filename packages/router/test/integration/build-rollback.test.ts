@@ -4,6 +4,7 @@ import { getRouterInternals } from '../../internal';
 import { RouterError } from '../../src/error';
 import { Router } from '../../src/router';
 import { RouterErrorKind } from '../../src/types';
+import { expectErrorKind } from '../test-utils';
 
 const peekHandlers = (r: Router<string>): unknown[] =>
   (getRouterInternals(r).registration as unknown as { handlers?: unknown[] }).handlers ?? [];
@@ -134,10 +135,8 @@ describe('handler-snapshot publication after a failed build', () => {
 
     expect(threw).toBeInstanceOf(RouterError);
     const re = threw as RouterError;
-    expect(re.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (re.data.kind === RouterErrorKind.RouteValidation) {
-      expect(re.data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteConflict);
-    }
+    const data = expectErrorKind(re.data, RouterErrorKind.RouteValidation);
+    expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteConflict);
 
     const handlers = peekHandlers(r);
     expect(handlers.length).toBe(0);

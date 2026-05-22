@@ -24,7 +24,6 @@
     "dist"
   ],
   "type": "module",
-  "sideEffects": false,
   "module": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -38,24 +37,36 @@
   },
   "scripts": {
     "bench": "bun run bench/router.bench.ts",
-    "build": "bun build index.ts --outdir dist --target bun --format esm --packages external --production && tsc -p tsconfig.build.json",
+    "build": "bunup",
     "coverage": "bun test --coverage",
-    "test": "bun test"
+    "deps:check": "dpdm --no-warning --no-tree --no-output -T index.ts \"src/**/*.ts\"",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "knip": "knip",
+    "lint": "oxlint",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@zipbul/result": "workspace:*",
-    "@zipbul/shared": "workspace:*"
+    "@zipbul/result": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "@zipbul/shared": "workspace:*",
+    "bunup": "^0.16.31",
+    "dpdm": "^4.2.0",
     "fast-check": "^3.0.0",
     "find-my-way": "^9.5.0",
     "hono": "^4.12.3",
+    "knip": "^6.14.1",
     "koa-tree-router": "^0.13.1",
     "memoirist": "^0.4.0",
     "mitata": "^1.0.34",
+    "oxfmt": "^0.51.0",
+    "oxlint": "^1.66.0",
     "radix3": "^1.1.2",
-    "rou3": "^0.7.12"
+    "rou3": "^0.7.12",
+    "typescript": "^5"
   },
   "engines": {
     "bun": ">=1.0.0"

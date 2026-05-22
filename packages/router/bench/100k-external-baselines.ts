@@ -6,13 +6,22 @@ import { Memoirist } from 'memoirist';
 import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { createRouter as createRadix3 } from 'radix3';
+import { createRouter as createRadix3, type RadixNodeData, type RadixRouter } from 'radix3';
 import { addRoute, createRouter as createRou3, findRoute } from 'rou3';
 
 import { Router } from '../src/router';
 import { fmtMem, mem, median, percentile, printEnv, settleScavenger } from './helpers';
 
 type Route = [method: string, path: string, value: number];
+
+interface KoaFindResult {
+  handle: unknown;
+  params: Array<{ key: string; value: string }>;
+}
+interface KoaTreeRouterWithFind {
+  find(method: string, path: string): KoaFindResult;
+}
+type Radix3Data = RadixNodeData<{ method: string; value: number }>;
 
 const COUNT = 100_000;
 const ITER = 200_000;
@@ -209,13 +218,26 @@ const adapterMeta: Record<string, AdapterMeta> = {
   },
 };
 
+const PACKAGE_JSON_LOADERS: Record<string, () => { version?: unknown }> = {
+  'find-my-way': () => require('find-my-way/package.json') as { version?: unknown },
+  hono: () => require('hono/package.json') as { version?: unknown },
+  'koa-tree-router': () => require('koa-tree-router/package.json') as { version?: unknown },
+  memoirist: () => require('memoirist/package.json') as { version?: unknown },
+  radix3: () => require('radix3/package.json') as { version?: unknown },
+  rou3: () => require('rou3/package.json') as { version?: unknown },
+};
+
 function resolveAdapterVersion(pkg: string): string {
   if (pkg.startsWith('@zipbul/')) {
     return 'workspace';
   }
   const top = pkg.split('/')[0]!;
+  const loader = PACKAGE_JSON_LOADERS[top];
+  if (loader === undefined) {
+    return 'unresolvable';
+  }
   try {
-    const meta = require(`${top}/package.json`);
+    const meta = loader();
     return typeof meta.version === 'string' ? meta.version : 'unknown';
   } catch {
     return 'unresolvable';
@@ -303,16 +325,17 @@ async function measure(
     console.log(`correctnessClass=mismatch reason=${correctness.reason} detail=${JSON.stringify(correctness.detail)}`);
     return;
   }
+  const probeFn = (m: string, p: string) => () => match(router, m, p);
   for (let i = 0; i < sc.hits.length; i++) {
     const [m, p] = sc.hits[i]!;
-    bench(`hit ${i}`, () => match(router, m, p));
+    bench(`hit ${i}`, probeFn(m, p));
   }
   for (let i = 0; i < sc.misses.length; i++) {
     const [m, p] = sc.misses[i]!;
-    bench(`miss ${i}`, () => match(router, m, p));
+    bench(`miss ${i}`, probeFn(m, p));
   }
   const [wm, wp] = sc.wrongMethod;
-  bench('wrong-method', () => match(router, wm, wp));
+  bench('wrong-method', probeFn(wm, wp));
 }
 
 const builders: Record<string, () => Promise<void>> = {
@@ -399,14 +422,14 @@ const builders: Record<string, () => Promise<void>> = {
     measure(
       'koa-tree-router',
       rs => {
-        const router = new KoaTreeRouter() as any;
+        const router = new KoaTreeRouter();
         for (const [method, path, value] of rs) {
           router.on(method, path, () => value);
         }
         return router;
       },
       (router, method, path) => {
-        const result = (router as any).find(method, path);
+        const result = (router as KoaTreeRouterWithFind).find(method, path);
         return result.handle === null ? null : result;
       },
     ),
@@ -414,13 +437,13 @@ const builders: Record<string, () => Promise<void>> = {
     measure(
       'radix3',
       rs => {
-        const router = createRadix3<any>() as any;
+        const router = createRadix3<Radix3Data>();
         for (const [method, path, value] of rs) {
           router.insert(`/${method}${path}`, { method, value });
         }
         return router;
       },
-      (router, method, path) => (router as any).lookup(`/${method}${path}`) ?? null,
+      (router, method, path) => (router as RadixRouter<Radix3Data>).lookup(`/${method}${path}`) ?? null,
     ),
 };
 

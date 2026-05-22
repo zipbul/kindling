@@ -4,7 +4,7 @@ import type { RouterErrorData } from '../../src/types';
 
 import { Router, RouterError } from '../../index';
 import { RouterErrorKind } from '../../src/types';
-import { catchRouterError, firstBuildIssue } from '../test-utils';
+import { catchRouterError, expectErrorKind, firstBuildIssue } from '../test-utils';
 
 function assertActionable(data: RouterErrorData, expectedKind: RouterErrorKind): void {
   expect(data.kind).toBe(expectedKind);
@@ -14,6 +14,15 @@ function assertActionable(data: RouterErrorData, expectedKind: RouterErrorKind):
   if (data.kind !== RouterErrorKind.RouteValidation) {
     expect(typeof data.suggestion).toBe('string');
     expect(data.suggestion.length).toBeGreaterThan(0);
+  }
+}
+
+function assertIssueMessageActionable(issue: { error: RouterErrorData }): void {
+  expect(typeof issue.error.message).toBe('string');
+  expect(issue.error.message.length).toBeGreaterThan(0);
+  if (issue.error.kind !== RouterErrorKind.RouteValidation) {
+    expect(typeof issue.error.suggestion).toBe('string');
+    expect(issue.error.suggestion.length).toBeGreaterThan(0);
   }
 }
 
@@ -159,18 +168,11 @@ describe('every RouterError carries actionable kind + message + suggestion', () 
     r.add('GET', '/x', 'a');
     r.add('GET', '/x', 'b');
     const err = catchRouterError(() => r.build());
-    expect(err.data.kind).toBe(RouterErrorKind.RouteValidation);
-    if (err.data.kind === RouterErrorKind.RouteValidation) {
-      expect(err.data.message.length).toBeGreaterThan(0);
-      expect(err.data.errors.length).toBeGreaterThan(0);
-      for (const issue of err.data.errors) {
-        expect(typeof issue.error.message).toBe('string');
-        expect(issue.error.message.length).toBeGreaterThan(0);
-        if (issue.error.kind !== RouterErrorKind.RouteValidation) {
-          expect(typeof issue.error.suggestion).toBe('string');
-          expect(issue.error.suggestion.length).toBeGreaterThan(0);
-        }
-      }
+    const data = expectErrorKind(err.data, RouterErrorKind.RouteValidation);
+    expect(data.message.length).toBeGreaterThan(0);
+    expect(data.errors.length).toBeGreaterThan(0);
+    for (const issue of data.errors) {
+      assertIssueMessageActionable(issue);
     }
   });
 });
@@ -180,44 +182,36 @@ describe('every conflict-class RouterError carries segment + conflictsWith', () 
     const r = new Router<string>();
     r.add('GET', '/users/:id(\\d+)', 'numeric');
     r.add('GET', '/users/:id([a-z]+)', 'alpha');
-    const issue = firstBuildIssue(r);
-    if (issue.kind === RouterErrorKind.RouteConflict) {
-      expect(typeof issue.segment).toBe('string');
-      expect(issue.segment.length).toBeGreaterThan(0);
-      expect(typeof issue.conflictsWith).toBe('string');
-      expect(issue.conflictsWith.length).toBeGreaterThan(0);
-    }
+    const issue = expectErrorKind(firstBuildIssue(r), RouterErrorKind.RouteConflict);
+    expect(typeof issue.segment).toBe('string');
+    expect(issue.segment.length).toBeGreaterThan(0);
+    expect(typeof issue.conflictsWith).toBe('string');
+    expect(issue.conflictsWith.length).toBeGreaterThan(0);
   });
 
   it('route-unreachable provides segment + conflictsWith', () => {
     const r = new Router<string>();
     r.add('GET', '/api/*', 'wildcard');
     r.add('GET', '/api/specific', 'specific');
-    const issue = firstBuildIssue(r);
-    if (issue.kind === RouterErrorKind.RouteUnreachable) {
-      expect(typeof issue.segment).toBe('string');
-      expect(issue.segment.length).toBeGreaterThan(0);
-      expect(typeof issue.conflictsWith).toBe('string');
-      expect(issue.conflictsWith.length).toBeGreaterThan(0);
-    }
+    const issue = expectErrorKind(firstBuildIssue(r), RouterErrorKind.RouteUnreachable);
+    expect(typeof issue.segment).toBe('string');
+    expect(issue.segment.length).toBeGreaterThan(0);
+    expect(typeof issue.conflictsWith).toBe('string');
+    expect(issue.conflictsWith.length).toBeGreaterThan(0);
   });
 
   it('param-duplicate provides segment', () => {
     const r = new Router<string>();
     r.add('GET', '/users/:id/posts/:id', 'x');
-    const issue = firstBuildIssue(r);
-    if (issue.kind === RouterErrorKind.ParamDuplicate) {
-      expect(issue.segment).toBe('id');
-    }
+    const issue = expectErrorKind(firstBuildIssue(r), RouterErrorKind.ParamDuplicate);
+    expect(issue.segment).toBe('id');
   });
 
   it('path-invalid-pchar provides segment (the offending character)', () => {
     const r = new Router<string>();
     r.add('GET', '/a/<bad>', 'x');
-    const issue = firstBuildIssue(r);
-    if (issue.kind === RouterErrorKind.PathInvalidPchar) {
-      expect(issue.segment.length).toBe(1);
-    }
+    const issue = expectErrorKind(firstBuildIssue(r), RouterErrorKind.PathInvalidPchar);
+    expect(issue.segment.length).toBe(1);
   });
 });
 
@@ -235,12 +229,11 @@ describe('context fields (path + method) propagate to every emitted error', () =
     r.add('GET', '/users/:id', 'a');
     r.add('GET', '/users/:slug', 'b');
     const err = catchRouterError(() => r.build());
-    if (err.data.kind === RouterErrorKind.RouteValidation) {
-      const first = err.data.errors[0]!;
-      expect(first.method).toBe('GET');
-      expect(first.path).toBe('/users/:slug');
-      expect(first.error.path).toBe('/users/:slug');
-      expect(first.error.method).toBe('GET');
-    }
+    const data = expectErrorKind(err.data, RouterErrorKind.RouteValidation);
+    const first = data.errors[0]!;
+    expect(first.method).toBe('GET');
+    expect(first.path).toBe('/users/:slug');
+    expect(first.error.path).toBe('/users/:slug');
+    expect(first.error.method).toBe('GET');
   });
 });

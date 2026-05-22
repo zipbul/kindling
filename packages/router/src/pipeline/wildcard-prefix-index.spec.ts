@@ -1,9 +1,9 @@
-import { isErr } from '@zipbul/result';
 import { describe, expect, it } from 'bun:test';
 
 import type { PathPart } from '../tree';
-import type { CommitPlan, RouteMeta } from './wildcard-prefix-index';
+import type { RouteMeta } from './wildcard-prefix-index';
 
+import { expectOk, expectErrData, expectNotAlias } from '../../test/test-utils';
 import { PathPartType, WildcardOrigin } from '../tree';
 import { RouterErrorKind } from '../types';
 import { WildcardPrefixIndex, rollbackPlan } from './wildcard-prefix-index';
@@ -33,37 +33,31 @@ describe('planAndCommit — successful commits', () => {
   it('commits a single static route and returns a CommitPlan', () => {
     const idx = new WildcardPrefixIndex();
     const result = idx.planAndCommit(0, [STATIC_USERS], meta('GET', '/users'));
-    expect(isErr(result)).toBe(false);
-    if (!isErr(result)) {
-      expect(result).not.toBe('alias');
-      const plan = result as CommitPlan;
-      expect(plan.visited.length).toBeGreaterThan(0);
-      expect(plan.hasWildcardTail).toBe(false);
-    }
+    const plan = expectNotAlias(expectOk(result));
+    expect(plan.visited.length).toBeGreaterThan(0);
+    expect(plan.hasWildcardTail).toBe(false);
   });
 
   it('reuses the existing literal child on a repeat segment insert', () => {
     const idx = new WildcardPrefixIndex();
     idx.planAndCommit(0, [STATIC_USERS, PARAM_ID], meta('GET', '/users/:id'));
     const result = idx.planAndCommit(0, [STATIC_USERS, PARAM_SLUG], meta('GET', '/users/:slug'));
-    expect(isErr(result)).toBe(true);
+    expectErrData(result);
   });
 
   it('commits a wildcard-tail route and flags the plan', () => {
     const idx = new WildcardPrefixIndex();
     const result = idx.planAndCommit(0, [STATIC_FILES, WILDCARD_TAIL], meta('GET', '/files/*rest'));
-    expect(isErr(result)).toBe(false);
-    if (!isErr(result) && result !== 'alias') {
-      expect(result.hasWildcardTail).toBe(true);
-      expect(result.wildcardTailName).toBe('rest');
-    }
+    const plan = expectNotAlias(expectOk(result));
+    expect(plan.hasWildcardTail).toBe(true);
+    expect(plan.wildcardTailName).toBe('rest');
   });
 
   it('keeps trees isolated per methodCode', () => {
     const idx = new WildcardPrefixIndex();
     idx.planAndCommit(0, [STATIC_FILES, WILDCARD_TAIL], meta('GET', '/files/*rest'));
     const result = idx.planAndCommit(1, [STATIC_FILES, WILDCARD_TAIL], meta('POST', '/files/*upload'));
-    expect(isErr(result)).toBe(false);
+    expectOk(result);
   });
 });
 
@@ -72,60 +66,48 @@ describe('planAndCommit — conflict rejections', () => {
     const idx = new WildcardPrefixIndex();
     idx.planAndCommit(0, [STATIC_FILES, WILDCARD_TAIL], meta('GET', '/files/*rest'));
     const result = idx.planAndCommit(0, [STATIC_FILES, STATIC_X], meta('GET', '/files/x'));
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.data.kind).toBe(RouterErrorKind.RouteUnreachable);
-    }
+    const data = expectErrData(result);
+    expect(data.kind).toBe(RouterErrorKind.RouteUnreachable);
   });
 
   it('returns route-duplicate when the same plain-param name conflicts on a different name', () => {
     const idx = new WildcardPrefixIndex();
     idx.planAndCommit(0, [STATIC_USERS, PARAM_ID], meta('GET', '/users/:id'));
     const result = idx.planAndCommit(0, [STATIC_USERS, PARAM_SLUG], meta('GET', '/users/:slug'));
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.data.kind).toBe(RouterErrorKind.RouteDuplicate);
-    }
+    const data = expectErrData(result);
+    expect(data.kind).toBe(RouterErrorKind.RouteDuplicate);
   });
 
   it('returns route-conflict when a plain param is added next to a regex param sibling', () => {
     const idx = new WildcardPrefixIndex();
     idx.planAndCommit(0, [STATIC_USERS, PARAM_DIGITS], meta('GET', '/users/:id(\\d+)'));
     const result = idx.planAndCommit(0, [STATIC_USERS, PARAM_SLUG], meta('GET', '/users/:slug'));
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.data.kind).toBe(RouterErrorKind.RouteConflict);
-    }
+    const data = expectErrData(result);
+    expect(data.kind).toBe(RouterErrorKind.RouteConflict);
   });
 
   it('returns route-conflict when distinct regex patterns clash as siblings', () => {
     const idx = new WildcardPrefixIndex();
     idx.planAndCommit(0, [STATIC_USERS, PARAM_DIGITS], meta('GET', '/users/:id(\\d+)'));
     const result = idx.planAndCommit(0, [STATIC_USERS, PARAM_LETTERS], meta('GET', '/users/:id([a-z]+)'));
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.data.kind).toBe(RouterErrorKind.RouteConflict);
-    }
+    const data = expectErrData(result);
+    expect(data.kind).toBe(RouterErrorKind.RouteConflict);
   });
 
   it('returns route-duplicate for a same-prefix terminal collision', () => {
     const idx = new WildcardPrefixIndex();
     idx.planAndCommit(0, [STATIC_USERS], meta('GET', '/users'));
     const result = idx.planAndCommit(0, [STATIC_USERS], meta('GET', '/users'));
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.data.kind).toBe(RouterErrorKind.RouteDuplicate);
-    }
+    const data = expectErrData(result);
+    expect(data.kind).toBe(RouterErrorKind.RouteDuplicate);
   });
 
   it('returns route-unreachable when a wildcard is registered where a descendant terminal exists', () => {
     const idx = new WildcardPrefixIndex();
     idx.planAndCommit(0, [STATIC_FILES, STATIC_X], meta('GET', '/files/x'));
     const result = idx.planAndCommit(0, [STATIC_FILES, WILDCARD_TAIL], meta('GET', '/files/*rest'));
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.data.kind).toBe(RouterErrorKind.RouteUnreachable);
-    }
+    const data = expectErrData(result);
+    expect(data.kind).toBe(RouterErrorKind.RouteUnreachable);
   });
 });
 
@@ -144,20 +126,18 @@ describe('rollbackPlan — clean detachment', () => {
   it('removes the committed terminal and lets the same prefix re-commit cleanly', () => {
     const idx = new WildcardPrefixIndex();
     const first = idx.planAndCommit(0, [STATIC_USERS, PARAM_ID], meta('GET', '/users/:id'));
-    expect(isErr(first)).toBe(false);
-    rollbackPlan(first as CommitPlan);
+    rollbackPlan(expectNotAlias(expectOk(first)));
 
     const retry = idx.planAndCommit(0, [STATIC_USERS, PARAM_ID], meta('GET', '/users/:id'));
-    expect(isErr(retry)).toBe(false);
+    expectOk(retry);
   });
 
   it('removes the wildcard tail and lets a descendant terminal commit afterwards', () => {
     const idx = new WildcardPrefixIndex();
     const wildPlan = idx.planAndCommit(0, [STATIC_FILES, WILDCARD_TAIL], meta('GET', '/files/*rest'));
-    expect(isErr(wildPlan)).toBe(false);
-    rollbackPlan(wildPlan as CommitPlan);
+    rollbackPlan(expectNotAlias(expectOk(wildPlan)));
 
     const retry = idx.planAndCommit(0, [STATIC_FILES, STATIC_X], meta('GET', '/files/x'));
-    expect(isErr(retry)).toBe(false);
+    expectOk(retry);
   });
 });

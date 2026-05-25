@@ -1,0 +1,9 @@
+[test]
+# Mutation-testing-only test config (used by Stryker via `bun -c bunfig.mutation.toml`).
+# Coverage is intentionally disabled here: Stryker's command runner only needs the
+# test pass/fail exit code, and the regular bunfig.toml coverageThreshold would
+# otherwise make every run exit non-zero (coverage shortfall != test failure).
+onlyFailures = true
+
+[test.reporter]
+dots = true

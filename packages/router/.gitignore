@@ -1,1 +1,5 @@
 .claude/scheduled_tasks.lock
+
+# Stryker mutation testing (local-only; see `bun run test:mutation`)
+reports/
+.stryker-tmp/

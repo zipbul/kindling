@@ -45,12 +45,14 @@
     "knip": "knip",
     "lint": "oxlint",
     "test": "bun test",
+    "test:mutation": "stryker run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@zipbul/result": "workspace:*"
   },
   "devDependencies": {
+    "@stryker-mutator/core": "^9.6.1",
     "@types/bun": "latest",
     "@zipbul/shared": "workspace:*",
     "bunup": "^0.16.31",

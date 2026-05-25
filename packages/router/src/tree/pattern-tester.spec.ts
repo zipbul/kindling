@@ -128,4 +128,54 @@ describe('buildPatternTester', () => {
 
     expect(tester('anything')).toBe(TESTER_PASS);
   });
+
+  describe('character-range boundaries (off-by-one guards)', () => {
+    it('digit shortcut accepts 0 and 9, rejects the adjacent codes / and :', () => {
+      const tester = buildPatternTester('\\d+', /^\d+$/);
+
+      expect(tester('0')).toBe(TESTER_PASS); // 48, lower edge
+      expect(tester('9')).toBe(TESTER_PASS); // 57, upper edge
+      expect(tester('/')).toBe(TESTER_FAIL); // 47, just below 0
+      expect(tester(':')).toBe(TESTER_FAIL); // 58, just above 9
+    });
+
+    it('alpha shortcut accepts A Z a z, rejects the adjacent codes @ [ ` {', () => {
+      const tester = buildPatternTester('[a-zA-Z]+', /^[a-zA-Z]+$/);
+
+      expect(tester('A')).toBe(TESTER_PASS); // 65
+      expect(tester('Z')).toBe(TESTER_PASS); // 90
+      expect(tester('a')).toBe(TESTER_PASS); // 97
+      expect(tester('z')).toBe(TESTER_PASS); // 122
+      expect(tester('@')).toBe(TESTER_FAIL); // 64, just below A
+      expect(tester('[')).toBe(TESTER_FAIL); // 91, just above Z
+      expect(tester('`')).toBe(TESTER_FAIL); // 96, just below a
+      expect(tester('{')).toBe(TESTER_FAIL); // 123, just above z
+    });
+
+    it('word shortcut accepts boundary alnum and underscore, rejects adjacent codes', () => {
+      const tester = buildPatternTester('\\w+', /^\w+$/);
+
+      expect(tester('0')).toBe(TESTER_PASS);
+      expect(tester('9')).toBe(TESTER_PASS);
+      expect(tester('A')).toBe(TESTER_PASS);
+      expect(tester('Z')).toBe(TESTER_PASS);
+      expect(tester('a')).toBe(TESTER_PASS);
+      expect(tester('z')).toBe(TESTER_PASS);
+      expect(tester('_')).toBe(TESTER_PASS); // 95
+      expect(tester('^')).toBe(TESTER_FAIL); // 94, just below _
+      expect(tester('@')).toBe(TESTER_FAIL);
+      expect(tester('[')).toBe(TESTER_FAIL);
+      expect(tester('{')).toBe(TESTER_FAIL);
+    });
+
+    it('word-dash shortcut additionally accepts dash, rejects its adjacent codes', () => {
+      const tester = buildPatternTester('[\\w-]+', /^[\w-]+$/);
+
+      expect(tester('-')).toBe(TESTER_PASS); // 45
+      expect(tester('0')).toBe(TESTER_PASS);
+      expect(tester('_')).toBe(TESTER_PASS);
+      expect(tester(',')).toBe(TESTER_FAIL); // 44, just below dash
+      expect(tester('.')).toBe(TESTER_FAIL); // 46, just above dash
+    });
+  });
 });

@@ -129,6 +129,16 @@ describe('PathParser', () => {
       expect(data.kind).toBe(RouterErrorKind.RouteParse);
     });
 
+    it('should accept the boundary characters of each valid param-name range (A Z a z 0 9 _)', () => {
+      // Non-first chars exercise the letter/digit/underscore range edges:
+      // 'A'=65 'Z'=90 'a'=97 'z'=122 '0'=48 '9'=57 '_'=95.
+      for (const name of ['idA', 'idZ', 'ida', 'idz', 'id0', 'id9', 'id_']) {
+        const ok = expectOk(parse(`/x/:${name}`));
+        const paramPart = ok.parts.find(p => p.type === PathPartType.Param) as Extract<PathPart, { type: PathPartType.Param }>;
+        expect(paramPart.name).toBe(name);
+      }
+    });
+
     it('should reject whitespace-only regex `(   )` as parse error', () => {
       const result = parse('/users/:id(   )');
       const data = expectErrData(result);

@@ -30,6 +30,7 @@ describe('registration path policy accepts well-formed routes', () => {
 describe('registration path policy rejects ill-formed routes', () => {
   const cases: Array<[string, string, RouterErrorKind]> = [
     ['raw query', '/a?b', RouterErrorKind.PathQuery],
+    ['raw query at a non-param segment end', '/a?', RouterErrorKind.PathQuery],
     ['raw fragment', '/a#b', RouterErrorKind.PathFragment],
     ['C0 control char', '/a\x01b', RouterErrorKind.PathControlChar],
     ['literal `..` segment', '/a/../b', RouterErrorKind.PathDotSegment],
@@ -127,6 +128,21 @@ describe('percent-decode UTF-8 validation (validateDecodedBytes)', () => {
   test('accepts a valid 4-byte UTF-8 codepoint (e.g. 😀 → %F0%9F%98%80)', () => {
     const r = new Router<string>();
     r.add('GET', '/a/%F0%9F%98%80', 'h');
+    expect(() => r.build()).not.toThrow();
+  });
+
+  // Boundary codepoints: the minimum scalar of each UTF-8 length (overlong lower edge)
+  // and the maximum valid scalar U+10FFFF must be ACCEPTED, not rejected.
+  const validBoundaries: Array<[string, string]> = [
+    ['U+0080 — minimum 2-byte scalar', '/a/%C2%80'],
+    ['U+0800 — minimum 3-byte scalar', '/a/%E0%A0%80'],
+    ['U+10000 — minimum 4-byte scalar', '/a/%F0%90%80%80'],
+    ['U+10FFFF — maximum valid scalar', '/a/%F4%8F%BF%BF'],
+  ];
+
+  test.each(validBoundaries)('accepts boundary codepoint %s', (_label, path) => {
+    const r = new Router<string>();
+    r.add('GET', path, 'h');
     expect(() => r.build()).not.toThrow();
   });
 

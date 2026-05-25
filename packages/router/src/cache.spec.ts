@@ -18,6 +18,20 @@ describe('RouterCache', () => {
     expect(cache.get('/users')).toBe('v2');
   });
 
+  it('should not consume capacity when overwriting an existing key (no eviction of other keys)', () => {
+    const cache = new RouterCache<string>(2);
+    cache.set('/a', 'a');
+    cache.set('/b', 'b');
+    // Overwriting an existing key must reuse its slot — not allocate a new one,
+    // which would inflate count and evict the still-live '/b'.
+    cache.set('/a', 'a2');
+    cache.set('/a', 'a3');
+    cache.set('/a', 'a4');
+
+    expect(cache.get('/a')).toBe('a4');
+    expect(cache.get('/b')).toBe('b');
+  });
+
   it('should insert new entries up to maxSize without eviction', () => {
     const cache = new RouterCache<string>(3);
     cache.set('/a', 'a');

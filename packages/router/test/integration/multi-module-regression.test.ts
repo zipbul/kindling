@@ -38,6 +38,38 @@ describe('subtreeShapesEqual: terminal-store presence (C-03/04/05/06)', () => {
     expect(r.match('GET', '/tenant-1499/data/x/y')?.value).toBe('leaf-1499');
     expect(r.match('GET', '/tenant-1500/data/x/y')).toBeNull();
   });
+
+  it('does not factor sibling tenants that differ only in param regex pattern (each keeps its own tester)', () => {
+    const r = new Router<string>();
+    // 1499 \d+ siblings plus one [a-z]+ sibling — same shape, different tester.
+    // Factoring them together would force the odd one through the shared \d+ tester (wrong match).
+    for (let i = 0; i < 1499; i++) {
+      r.add('GET', `/num-${i}/:id(\\d+)`, `num-${i}`);
+    }
+    r.add('GET', '/alpha/:id([a-z]+)', 'alpha');
+    r.build();
+
+    // The [a-z]+ sibling must accept letters and reject digits...
+    expect(r.match('GET', '/alpha/abc')?.value).toBe('alpha');
+    expect(r.match('GET', '/alpha/123')).toBeNull();
+    // ...and a \d+ sibling the opposite. (Whichever became the factor's firstChild,
+    // the other would be wrongly walked through it if they were factored together.)
+    expect(r.match('GET', '/num-0/123')?.value).toBe('num-0');
+    expect(r.match('GET', '/num-0/abc')).toBeNull();
+  });
+
+  it('does not factor sibling tenants that differ only in param name (each keeps its own param key)', () => {
+    const r = new Router<string>();
+    // 1499 :id siblings plus one :slug sibling — same regex/shape, different param name.
+    for (let i = 0; i < 1499; i++) {
+      r.add('GET', `/id-${i}/:id(\\d+)`, `id-${i}`);
+    }
+    r.add('GET', '/slugged/:slug(\\d+)', 'slugged');
+    r.build();
+
+    expect(r.match('GET', '/slugged/42')?.params).toEqual({ slug: '42' });
+    expect(r.match('GET', '/id-0/42')?.params).toEqual({ id: '42' });
+  });
 });
 
 describe('multi-prefix factor: partial-mutation rollback (W1, C-07/08/09)', () => {

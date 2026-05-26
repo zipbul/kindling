@@ -1,6 +1,11 @@
-import { err } from '@zipbul/result';
 import type { Result } from '@zipbul/result';
-import type { RouterErrData } from './types';
+
+import { err, isErr } from '@zipbul/result';
+
+import type { RouterErrorData } from './types';
+
+import { validateMethodToken } from './builder';
+import { RouterErrorKind } from './types';
 
 const DEFAULT_METHODS: ReadonlyArray<readonly [string, number]> = [
   ['GET', 0],
@@ -14,48 +19,73 @@ const DEFAULT_METHODS: ReadonlyArray<readonly [string, number]> = [
 
 const MAX_METHODS = 32;
 
+interface MethodRegistrySnapshot {
+  entries: Array<readonly [string, number]>;
+  nextOffset: number;
+}
+
 export class MethodRegistry {
-  private readonly methodToOffset = new Map<string, number>();
+  private codeMap: Record<string, number> = Object.create(null) as Record<string, number>;
   private nextOffset: number;
 
   constructor() {
     for (const [method, offset] of DEFAULT_METHODS) {
-      this.methodToOffset.set(method, offset);
+      this.codeMap[method] = offset;
     }
-
     this.nextOffset = DEFAULT_METHODS.length;
   }
 
-  getOrCreate(method: string): Result<number, RouterErrData> {
-    const existing = this.methodToOffset.get(method);
-
+  getOrCreate(method: string): Result<number, RouterErrorData> {
+    const existing = this.codeMap[method];
     if (existing !== undefined) {
       return existing;
     }
 
+    const tokenCheck = validateMethodToken(method);
+    if (isErr(tokenCheck)) {
+      return tokenCheck;
+    }
+
     if (this.nextOffset >= MAX_METHODS) {
       return err({
-        kind: 'method-limit',
+        kind: RouterErrorKind.MethodLimit,
         message: `Maximum of ${MAX_METHODS} HTTP methods exceeded. Cannot register method '${method}'.`,
         method,
+        suggestion: `Reduce the number of distinct HTTP methods in this router (limit is ${MAX_METHODS}) or split routes across multiple Router instances.`,
       });
     }
 
     const offset = this.nextOffset++;
-    this.methodToOffset.set(method, offset);
-
+    this.codeMap[method] = offset;
     return offset;
   }
 
-  get(method: string): number | undefined {
-    return this.methodToOffset.get(method);
+  getAllCodes(): ReadonlyArray<readonly [string, number]> {
+    const out: Array<readonly [string, number]> = [];
+    for (const k in this.codeMap) {
+      out.push([k, this.codeMap[k]!] as const);
+    }
+    return out;
   }
 
-  get size(): number {
-    return this.methodToOffset.size;
+  getCodeMap(): Readonly<Record<string, number>> {
+    return this.codeMap;
   }
 
-  getAllCodes(): ReadonlyMap<string, number> {
-    return this.methodToOffset;
+  snapshot(): MethodRegistrySnapshot {
+    const entries: Array<readonly [string, number]> = [];
+    for (const k in this.codeMap) {
+      entries.push([k, this.codeMap[k]!]);
+    }
+    return { entries, nextOffset: this.nextOffset };
+  }
+
+  restore(snapshot: MethodRegistrySnapshot): void {
+    const fresh = Object.create(null) as Record<string, number>;
+    for (const [method, offset] of snapshot.entries) {
+      fresh[method] = offset;
+    }
+    this.codeMap = fresh;
+    this.nextOffset = snapshot.nextOffset;
   }
 }

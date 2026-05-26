@@ -1,424 +1,438 @@
 import type { Result } from '@zipbul/result';
-import type { RegexSafetyOptions, RouterErrData, RouterWarning } from '../types';
 
 import { err, isErr } from '@zipbul/result';
-import { PatternUtils } from './pattern-utils';
-import { assessRegexSafety } from './regex-safety';
 
-// ── Types ──
+import type { PathPart } from '../tree';
+import type { RouterErrorData } from '../types';
 
-export type PathPart =
-  | { type: 'static'; value: string }
-  | { type: 'param'; name: string; pattern: string | null; optional: boolean }
-  | { type: 'wildcard'; name: string; origin: 'star' | 'multi' };
+import { PathPartType, WildcardOrigin } from '../tree';
+import { RouterErrorKind } from '../types';
+import { CC_COLON, CC_PLUS, CC_STAR } from './constants';
+import { validatePathChars } from './path-policy';
+import { normalizeParamPatternSource } from './pattern-utils';
 
-export interface ParseResult {
+interface ParseResult {
   parts: PathPart[];
   normalized: string;
   isDynamic: boolean;
 }
 
-export interface PathParserConfig {
+interface PathParserConfig {
   caseSensitive: boolean;
   ignoreTrailingSlash: boolean;
-  maxSegmentLength: number;
-  regexSafety?: RegexSafetyOptions;
-  regexAnchorPolicy?: 'warn' | 'error' | 'silent';
-  onWarn?: (warning: RouterWarning) => void;
 }
 
-// ── PathParser ──
-
-export class PathParser {
+class PathParser {
   private readonly config: PathParserConfig;
-  private readonly patternUtils: PatternUtils;
   private readonly activeParams = new Set<string>();
 
   constructor(config: PathParserConfig) {
     this.config = config;
-    this.patternUtils = new PatternUtils({
-      regexSafety: config.regexSafety,
-      regexAnchorPolicy: config.regexAnchorPolicy,
-      onWarn: config.onWarn,
-    });
   }
 
-  parse(path: string): Result<ParseResult, RouterErrData> {
-    // 1. Basic validation
-    if (path.length === 0 || path.charCodeAt(0) !== 47) {
-      return err({
-        kind: 'route-parse',
-        message: `Path must start with '/': ${path}`,
-        path,
-      });
+  parse(path: string): Result<ParseResult, RouterErrorData> {
+    const validation = this.validatePath(path);
+
+    if (validation !== null) {
+      return validation;
     }
 
-    // 2. Normalize segments
-    const normResult = this.normalizeSegments(path);
+    const tokenizeResult = this.tokenize(path);
 
-    if (isErr(normResult)) {
-      return normResult;
+    if (isErr(tokenizeResult)) {
+      return tokenizeResult;
     }
 
-    const { segments, normalized } = normResult;
+    const { segments, normalized } = tokenizeResult;
 
-    // 2b. Validate segment count
-    if (segments.length > 64) {
-      return err({
-        kind: 'segment-limit',
-        message: `Path has ${segments.length} segments, exceeding the maximum of 64: ${path}`,
-        path,
-      });
-    }
-
-    // 2c. Validate param count
-    let paramCount = 0;
-
-    for (const seg of segments) {
-      const fc = seg.charCodeAt(0);
-
-      if (fc === 58 || fc === 42) { // ':' or '*'
-        paramCount++;
-      }
-    }
-
-    if (paramCount > 32) {
-      return err({
-        kind: 'segment-limit',
-        message: `Path has ${paramCount} parameters, exceeding the maximum of 32: ${path}`,
-        path,
-      });
-    }
-
-    // 3. Parse segments into PathParts
-    this.activeParams.clear();
-
-    const parts: PathPart[] = [];
-    let isDynamic = false;
-    let staticBuf = '/';
-
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i]!;
-      const firstChar = seg.charCodeAt(0);
-
-      if (firstChar === 58) { // ':'
-        // Flush static buffer
-        if (staticBuf.length > 0) {
-          parts.push({ type: 'static', value: staticBuf });
-          staticBuf = '';
-        }
-
-        isDynamic = true;
-
-        const paramResult = this.parseParam(seg, path);
-
-        if (isErr(paramResult)) {
-          return paramResult;
-        }
-
-        // If parseParam returned a wildcard (from :name+ or :name* syntax)
-        if (paramResult.type === 'wildcard') {
-          if (i !== segments.length - 1) {
-            return err({
-              kind: 'route-parse',
-              message: `Wildcard ':${paramResult.name}+' must be the last segment: ${path}`,
-              path,
-            });
-          }
-
-          parts.push(paramResult);
-          break;
-        }
-
-        parts.push(paramResult);
-
-        // Add '/' separator after param (if not last segment)
-        if (i < segments.length - 1) {
-          staticBuf = '/';
-        }
-      } else if (firstChar === 42) { // '*'
-        // Flush static buffer
-        if (staticBuf.length > 0) {
-          parts.push({ type: 'static', value: staticBuf });
-          staticBuf = '';
-        }
-
-        isDynamic = true;
-
-        const wcResult = this.parseWildcard(seg, i, segments.length, path);
-
-        if (isErr(wcResult)) {
-          return wcResult;
-        }
-
-        parts.push(wcResult);
-      } else {
-        // Static segment
-        staticBuf += seg;
-
-        // Add '/' separator after static segment (if not last segment)
-        if (i < segments.length - 1) {
-          staticBuf += '/';
-        }
-      }
-    }
-
-    // Flush remaining static buffer
-    if (staticBuf.length > 0) {
-      parts.push({ type: 'static', value: staticBuf });
-    }
-
-    // Handle root path '/' with no segments
-    if (parts.length === 0) {
-      parts.push({ type: 'static', value: '/' });
-    }
-
-    return { parts, normalized, isDynamic };
+    return this.parseTokens(segments, normalized, path);
   }
 
-  private normalizeSegments(path: string): Result<{ segments: string[]; normalized: string }, RouterErrData> {
-    // Split by '/' (skip leading '/')
-    const body = path.length > 1 ? path.slice(1) : '';
-    let segments = body === '' ? [] : body.split('/');
+  private validatePath(path: string): Result<never, RouterErrorData> | null {
+    const result = validatePathChars(path);
+    if (isErr(result)) {
+      return result;
+    }
+    return null;
+  }
 
-    // Handle trailing slash
+  private tokenize(path: string): Result<{ segments: string[]; normalized: string }, RouterErrorData> {
+    const segments: string[] = [];
+    const len = path.length;
+    if (len > 1) {
+      let start = 1;
+      for (let i = 1; i < len; i++) {
+        if (path.charCodeAt(i) === 47) {
+          segments.push(path.substring(start, i));
+          start = i + 1;
+        }
+      }
+      segments.push(path.substring(start));
+    }
+
+    let trimmedTrailingSlash = false;
     if (this.config.ignoreTrailingSlash) {
       if (segments.length > 0 && segments[segments.length - 1] === '') {
         segments.pop();
+        trimmedTrailingSlash = true;
       }
     }
 
-    // Case fold (static segments only — dynamic ones keep original case for param names)
-    if (!this.config.caseSensitive) {
-      for (let i = 0; i < segments.length; i++) {
-        const seg = segments[i]!;
-        const firstChar = seg.charCodeAt(0);
+    const caseSensitive = this.config.caseSensitive;
+    let caseChanged = false;
+    let iriChanged = false;
 
-        // Don't lowercase :param or *wildcard segments
-        if (firstChar !== 58 && firstChar !== 42) {
-          segments[i] = seg.toLowerCase();
-        }
-      }
-    }
+    for (let i = 0; i < segments.length; i++) {
+      let seg = segments[i]!;
 
-    // Validate segment lengths (static segments only)
-    const maxLen = this.config.maxSegmentLength;
-
-    for (const seg of segments) {
-      const firstChar = seg.charCodeAt(0);
-
-      if (firstChar !== 58 && firstChar !== 42 && seg.length > maxLen) {
+      if (seg === '') {
         return err({
-          kind: 'segment-limit',
-          message: `Segment length exceeds limit: ${seg.substring(0, 20)}...`,
-          segment: seg.substring(0, 40),
-          suggestion: `Shorten the path segment to ${maxLen} characters or fewer.`,
+          kind: RouterErrorKind.PathEmptySegment,
+          message: `Path must not contain empty segments: ${path}`,
+          path,
+          suggestion: 'Collapse repeated slashes or register a single canonical path.',
         });
       }
+
+      const firstChar = seg.charCodeAt(0);
+      const isDynamic = firstChar === CC_COLON || firstChar === CC_STAR;
+
+      if (isDynamic) {
+        continue;
+      }
+
+      let hasNonAscii = false;
+      for (let j = 0; j < seg.length; j++) {
+        if (seg.charCodeAt(j) >= 0x80) {
+          hasNonAscii = true;
+          break;
+        }
+      }
+      if (hasNonAscii) {
+        seg = normalizeIriSegment(seg);
+        segments[i] = seg;
+        iriChanged = true;
+      }
+
+      if (!caseSensitive) {
+        const lowered = seg.toLowerCase();
+        if (lowered !== seg) {
+          caseChanged = true;
+        }
+        segments[i] = lowered;
+      }
     }
 
-    const normalized = segments.length > 0 ? '/' + segments.join('/') : '/';
+    let normalized: string;
+    if (segments.length === 0) {
+      normalized = '/';
+    } else if (caseChanged || iriChanged) {
+      normalized = '/' + segments.join('/');
+    } else if (trimmedTrailingSlash) {
+      normalized = path.substring(0, path.length - 1);
+    } else {
+      normalized = path;
+    }
 
     return { segments, normalized };
   }
 
-  private parseParam(seg: string, path: string): Result<PathPart, RouterErrData> {
+  private parseTokens(segments: string[], normalized: string, path: string): Result<ParseResult, RouterErrorData> {
+    this.activeParams.clear();
+
+    const parts: PathPart[] = [];
+    const acc: StaticAccumulator = { buf: '/', segments: [] };
+    let isDynamic = false;
+
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i]!;
+      const firstChar = seg.charCodeAt(0);
+      const isLast = i === segments.length - 1;
+
+      if (firstChar === CC_COLON) {
+        flushStaticBuffer(acc, parts);
+        isDynamic = true;
+        const paramResult = this.parseParam(seg, path);
+        if (isErr(paramResult)) {
+          return paramResult;
+        }
+        parts.push(paramResult);
+        if (!isLast) {
+          acc.buf = '/';
+        }
+      } else if (firstChar === CC_STAR) {
+        flushStaticBuffer(acc, parts);
+        isDynamic = true;
+        const wcResult = this.parseWildcard(seg, i, segments.length, path);
+        if (isErr(wcResult)) {
+          return wcResult;
+        }
+        parts.push(wcResult);
+      } else {
+        appendStaticSegment(acc, seg, !isLast);
+      }
+    }
+
+    flushStaticBuffer(acc, parts);
+    if (parts.length === 0) {
+      parts.push({ type: PathPartType.Static, value: '/', segments: [] });
+    }
+    return { parts, normalized, isDynamic };
+  }
+
+  private parseParam(seg: string, path: string): Result<PathPart, RouterErrorData> {
     let core = seg;
     let isOptional = false;
 
-    // Check trailing decorators
-    if (core.endsWith('?')) {
-      isOptional = true;
-      core = core.slice(0, -1);
+    const optionalResult = stripOptionalDecorator(core, seg, path);
+    if ('kind' in optionalResult) {
+      return err(optionalResult);
+    }
+    core = optionalResult.core;
+    isOptional = optionalResult.isOptional;
+
+    const sugarRejection = rejectColonWildcardSugar(core, seg, path);
+    if (sugarRejection !== undefined) {
+      return err(sugarRejection);
     }
 
-    // Multi/zero-or-more → convert to wildcard (only if no '{' pattern)
-    if (core.endsWith('+') && !core.includes('{')) {
-      const name = core.slice(1, -1); // skip ':' and '+'
+    const nameAndPattern = extractNameAndPattern(core, path);
+    if ('kind' in nameAndPattern) {
+      return err(nameAndPattern);
+    }
+    const { name, pattern } = nameAndPattern;
 
-      if (name === '') {
-        return err({
-          kind: 'route-parse',
-          message: `Empty parameter name in path: ${path}`,
-          path,
-        });
-      }
-
-      if (this.activeParams.has(name)) {
-        return err({
-          kind: 'param-duplicate',
-          message: `Duplicate parameter name ':${name}' in path: ${path}`,
-          path,
-          segment: name,
-        });
-      }
-
-      this.activeParams.add(name);
-      return { type: 'wildcard', name, origin: 'multi' };
+    const nameValidation = validateParamName(name, ':', path);
+    if (nameValidation !== null) {
+      return nameValidation;
     }
 
-    if (core.endsWith('*') && !core.includes('{')) {
-      const name = core.slice(1, -1); // skip ':' and '*'
-
-      if (name === '') {
-        return err({
-          kind: 'route-parse',
-          message: `Empty parameter name in path: ${path}`,
-          path,
-        });
-      }
-
-      if (this.activeParams.has(name)) {
-        return err({
-          kind: 'param-duplicate',
-          message: `Duplicate parameter name ':${name}' in path: ${path}`,
-          path,
-          segment: name,
-        });
-      }
-
-      this.activeParams.add(name);
-      return { type: 'wildcard', name, origin: 'star' };
+    const dup = this.registerParam(name, ':', path);
+    if (dup !== null) {
+      return dup;
     }
 
-    // Extract name and pattern
-    let name: string;
-    let pattern: string | null = null;
-    const braceIdx = core.indexOf('{');
-
-    if (braceIdx === -1) {
-      name = core.slice(1); // skip ':'
-    } else {
-      name = core.slice(1, braceIdx);
-
-      if (!core.endsWith('}')) {
-        return err({
-          kind: 'route-parse',
-          message: `Unclosed regex pattern in parameter ':${name}': ${path}`,
-          path,
-        });
-      }
-
-      pattern = core.slice(braceIdx + 1, -1) || null;
-    }
-
-    if (name === '') {
-      return err({
-        kind: 'route-parse',
-        message: `Empty parameter name in path: ${path}`,
-        path,
-      });
-    }
-
-    // Check duplicate param names
-    if (this.activeParams.has(name)) {
-      return err({
-        kind: 'param-duplicate',
-        message: `Duplicate parameter name ':${name}' in path: ${path}`,
-        path,
-        segment: name,
-      });
-    }
-
-    this.activeParams.add(name);
-
-    // Validate regex pattern
-    if (pattern !== null) {
-      const safetyResult = this.validatePattern(pattern);
-
-      if (isErr(safetyResult)) {
-        return safetyResult;
-      }
-    }
-
-    return { type: 'param', name, pattern, optional: isOptional };
+    return { type: PathPartType.Param, name, pattern, optional: isOptional };
   }
 
-  private parseWildcard(
-    seg: string,
-    index: number,
-    totalSegments: number,
-    path: string,
-  ): Result<PathPart, RouterErrData> {
-    // Determine origin
-    let core = seg.slice(1); // skip '*'
-    let origin: 'star' | 'multi' = 'star';
+  private parseWildcard(seg: string, index: number, totalSegments: number, path: string): Result<PathPart, RouterErrorData> {
+    let core = seg.slice(1);
+    let origin: WildcardOrigin = WildcardOrigin.Star;
 
     if (core.endsWith('+')) {
-      origin = 'multi';
+      origin = WildcardOrigin.Multi;
       core = core.slice(0, -1);
     }
 
     const name = core || '*';
 
-    // Wildcard must be the last segment
+    if (name !== '*') {
+      const validation = validateParamName(name, '*', path);
+
+      if (validation !== null) {
+        return validation;
+      }
+    }
+
     if (index !== totalSegments - 1) {
       return err({
-        kind: 'route-parse',
+        kind: RouterErrorKind.RouteParse,
         message: `Wildcard '*${name}' must be the last segment: ${path}`,
         path,
+        suggestion: 'Move the wildcard segment to the end of the path.',
       });
     }
 
-    // Check duplicate
+    const dup = this.registerParam(name, '*', path);
+
+    if (dup !== null) {
+      return dup;
+    }
+
+    return { type: PathPartType.Wildcard, name, origin };
+  }
+
+  private registerParam(name: string, prefix: ':' | '*', path: string): Result<never, RouterErrorData> | null {
     if (this.activeParams.has(name)) {
       return err({
-        kind: 'param-duplicate',
-        message: `Duplicate parameter name '*${name}' in path: ${path}`,
+        kind: RouterErrorKind.ParamDuplicate,
+        message: `Duplicate parameter name '${prefix}${name}' in path: ${path}`,
         path,
         segment: name,
+        suggestion: `Rename one of the '${prefix}${name}' parameters so each name is unique within the path.`,
       });
     }
 
     this.activeParams.add(name);
 
-    return { type: 'wildcard', name, origin };
-  }
-
-  private validatePattern(pattern: string): Result<void, RouterErrData> {
-    const safety = this.config.regexSafety;
-
-    if (!safety) {
-      return;
-    }
-
-    // Normalize pattern (strip anchors)
-    const normResult = this.patternUtils.normalizeParamPatternSource(pattern);
-
-    if (isErr(normResult)) {
-      return normResult;
-    }
-
-    // Safety assessment
-    const assessment = assessRegexSafety(normResult, {
-      maxLength: safety.maxLength ?? 256,
-      forbidBacktrackingTokens: safety.forbidBacktrackingTokens ?? true,
-      forbidBackreferences: safety.forbidBackreferences ?? true,
-    });
-
-    if (!assessment.safe) {
-      const mode = safety.mode ?? 'error';
-
-      if (mode === 'error') {
-        return err({
-          kind: 'regex-unsafe',
-          message: `Unsafe regex pattern: ${assessment.reason}`,
-          segment: pattern,
-        });
-      }
-
-      if (mode === 'warn' && this.config.onWarn) {
-        this.config.onWarn({
-          kind: 'regex-unsafe',
-          message: `Unsafe regex pattern: ${assessment.reason}`,
-          segment: pattern,
-        });
-      }
-    }
-
-    // Custom validator — exception propagates to caller
-    if (safety.validator) {
-      safety.validator(pattern);
-    }
+    return null;
   }
 }
+
+function validateParamName(name: string, prefix: ':' | '*', path: string): Result<never, RouterErrorData> | null {
+  if (name === '') {
+    return err({
+      kind: RouterErrorKind.RouteParse,
+      message: `Empty parameter name in path: ${path}`,
+      path,
+      suggestion: 'Provide a name after the : or * decorator (e.g. :id, *path).',
+    });
+  }
+
+  const firstCode = name.charCodeAt(0);
+  const isFirstLetter = (firstCode >= 65 && firstCode <= 90) || (firstCode >= 97 && firstCode <= 122);
+
+  if (!isFirstLetter) {
+    return err({
+      kind: RouterErrorKind.RouteParse,
+      message: `Invalid parameter name '${prefix}${name}' in path: ${path}. Parameter names must start with a letter.`,
+      path,
+      segment: name,
+      suggestion: 'Start the parameter name with an ASCII letter (a-z or A-Z).',
+    });
+  }
+
+  for (let i = 1; i < name.length; i++) {
+    const ch = name.charCodeAt(i);
+    const isLetter = (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122);
+    const isDigit = ch >= 48 && ch <= 57;
+    const isUnderscore = ch === 95;
+
+    if (!isLetter && !isDigit && !isUnderscore) {
+      return err({
+        kind: RouterErrorKind.RouteParse,
+        message: `Invalid character '${name.charAt(i)}' in parameter name '${prefix}${name}'. Only alphanumeric characters and underscores are allowed (snake_case or camelCase).`,
+        path,
+        segment: name,
+        suggestion: 'Restrict parameter names to ASCII letters, digits, and underscores.',
+      });
+    }
+  }
+
+  return null;
+}
+
+function rejectColonWildcardSugar(core: string, seg: string, path: string): RouterErrorData | undefined {
+  const tail = core.charAt(core.length - 1);
+  if (tail !== '+' && tail !== '*') {
+    return undefined;
+  }
+  if (core.includes('(')) {
+    return undefined;
+  }
+  const canonical = tail === '+' ? `*${core.slice(1, -1)}+` : `*${core.slice(1, -1)}`;
+  return {
+    kind: RouterErrorKind.RouteParse,
+    message: `Colon-form wildcard '${seg}' is not supported. Use '${canonical}' instead.`,
+    path,
+    segment: seg,
+    suggestion: `Wildcards must use the '*name' (zero-or-more) or '*name+' (one-or-more) syntax — not the ':name${tail}' colon form.`,
+  };
+}
+
+function stripOptionalDecorator(
+  core: string,
+  seg: string,
+  path: string,
+): { core: string; isOptional: boolean } | RouterErrorData {
+  if (!core.endsWith('?')) {
+    return { core, isOptional: false };
+  }
+  const before = core.charCodeAt(core.length - 2);
+  if (before === CC_PLUS || before === CC_STAR) {
+    return {
+      kind: RouterErrorKind.RouteParse,
+      message: `Invalid decorator combination in parameter '${seg}': ${path}`,
+      path,
+      segment: seg,
+      suggestion: 'Use either an optional param (:name?) or a wildcard segment (*name / *name+), not both.',
+    };
+  }
+  return { core: core.slice(0, -1), isOptional: true };
+}
+
+function extractNameAndPattern(core: string, path: string): { name: string; pattern: string | null } | RouterErrorData {
+  const parenIdx = core.indexOf('(');
+  if (parenIdx === -1) {
+    return { name: core.slice(1), pattern: null };
+  }
+  const name = core.slice(1, parenIdx);
+  if (!core.endsWith(')')) {
+    return {
+      kind: RouterErrorKind.RouteParse,
+      message: `Unclosed regex pattern in parameter ':${name}': ${path}`,
+      path,
+      suggestion: 'Close the regex group with a matching ).',
+    };
+  }
+  const rawPattern = core.slice(parenIdx + 1, -1);
+  if (rawPattern.trim() === '') {
+    return {
+      kind: RouterErrorKind.RouteParse,
+      message: `Empty regex pattern in parameter ':${name}': ${path}`,
+      path,
+      segment: name,
+      suggestion: `Either remove the parentheses entirely (':${name}') or provide a non-empty pattern.`,
+    };
+  }
+  const normalizeResult = normalizeParamPatternSource(rawPattern);
+  if (typeof normalizeResult !== 'string') {
+    return {
+      kind: RouterErrorKind.RouteParse,
+      message: `Anchored regex pattern in parameter ':${name}': ${path}`,
+      path,
+      segment: name,
+      suggestion: normalizeResult.suggestion,
+    };
+  }
+  return { name, pattern: normalizeResult };
+}
+
+interface StaticAccumulator {
+  buf: string;
+  segments: string[];
+}
+
+function flushStaticBuffer(acc: StaticAccumulator, parts: PathPart[]): void {
+  if (acc.buf.length === 0) {
+    return;
+  }
+  parts.push({ type: PathPartType.Static, value: acc.buf, segments: acc.segments });
+  acc.buf = '';
+  acc.segments = [];
+}
+
+function appendStaticSegment(acc: StaticAccumulator, seg: string, hasNext: boolean): void {
+  acc.buf += seg;
+  acc.segments.push(seg);
+  if (hasNext) {
+    acc.buf += '/';
+  }
+}
+
+function normalizeIriSegment(seg: string): string {
+  const nfc = seg.normalize('NFC');
+  let out = '';
+  const encoder = NFC_ENCODER;
+  for (const ch of nfc) {
+    const code = ch.codePointAt(0)!;
+    if (code < 0x80) {
+      out += ch;
+      continue;
+    }
+    const bytes = encoder.encode(ch);
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i]!;
+      out += '%';
+      out += HEX_UPPER[b >>> 4];
+      out += HEX_UPPER[b & 0x0f];
+    }
+  }
+  return out;
+}
+
+const NFC_ENCODER = new TextEncoder();
+const HEX_UPPER = '0123456789ABCDEF';
+
+export { PathParser };
+export type { PathParserConfig };

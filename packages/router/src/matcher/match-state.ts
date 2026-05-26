@@ -1,29 +1,11 @@
-export interface MatchState {
-  handlerIndex: number;
-  paramCount: number;
-  paramNames: string[];
-  paramValues: string[];
-  /** Error propagation from matcher closures (replaces Result<boolean>) */
-  errorKind: string | null;
-  errorMessage: string | null;
-}
+import type { MatchState } from '../types';
 
-const MAX_PARAMS = 32;
+export function createMatchState(maxParams: number): MatchState {
+  const paramOffsets = new Int32Array(Math.max(2, maxParams * 2 + 2));
 
-export function createMatchState(): MatchState {
   return {
     handlerIndex: -1,
     paramCount: 0,
-    paramNames: new Array<string>(MAX_PARAMS),
-    paramValues: new Array<string>(MAX_PARAMS),
-    errorKind: null,
-    errorMessage: null,
+    paramOffsets,
   };
-}
-
-export function resetMatchState(state: MatchState): void {
-  state.handlerIndex = -1;
-  state.paramCount = 0;
-  state.errorKind = null;
-  state.errorMessage = null;
 }

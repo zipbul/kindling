@@ -9,7 +9,6 @@ test/
 
 # Config
 tsconfig.json
-tsconfig.build.json
 bunfig.toml
 
 # Dev

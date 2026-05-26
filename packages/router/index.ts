@@ -1,16 +1,6 @@
-// ── Public API ──
-
 export { Router } from './src/router';
 export { RouterError } from './src/error';
 
-export type {
-  RouterOptions,
-  OptionalParamBehavior,
-  RegexSafetyOptions,
-  RouteParams,
-  RouterErrKind,
-  RouterErrData,
-  MatchMeta,
-  MatchOutput,
-  RouterWarning,
-} from './src/types';
+export { MatchSource, RouterErrorKind } from './src/types';
+
+export type { MatchMeta, MatchOutput, RouteParams, RouterErrorData, RouterOptions, RouterPublicApi } from './src/types';

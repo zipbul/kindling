@@ -1,43 +1,26 @@
 import { describe, it, expect } from 'bun:test';
 
-import { Router } from './router';
-import { RouterError } from './error';
 import type { RouterOptions } from './types';
 
-// ── Fixtures ──
+import { catchRouterError, expectErrorKind } from '../test/test-utils';
+import { RouterError } from './error';
+import { Router, validateCacheSize } from './router';
+import { MatchSource, RouterErrorKind } from './types';
 
 function makeRouter<T = number>(opts: RouterOptions = {}): Router<T> {
   return new Router<T>(opts);
 }
 
-function buildWith(
-  routes: Array<[string, string, number]>,
-  opts: RouterOptions = {},
-): Router<number> {
-  const r = makeRouter<number>(opts);
-
-  for (const [method, path, handler] of routes) {
-    r.add(method as any, path, handler);
+function buildWith(routes: Array<[string, string, number]>, opts: RouterOptions = {}): Router<number> {
+  const r = new Router<number>(opts);
+  for (const [method, path, value] of routes) {
+    r.add(method, path, value);
   }
-
   r.build();
-
   return r;
 }
 
-function catchRouterError(fn: () => void): RouterError {
-  try {
-    fn();
-  } catch (e) {
-    expect(e).toBeInstanceOf(RouterError);
-    return e as RouterError;
-  }
-  throw new Error('Expected RouterError to be thrown');
-}
-
 describe('Router', () => {
-  // ---- HP (Happy Path) ----
-
   describe('happy path', () => {
     it('should construct with default options', () => {
       const r = makeRouter();
@@ -47,7 +30,6 @@ describe('Router', () => {
 
     it('should add a single static route via add(method, path, value)', () => {
       const r = makeRouter<number>();
-      // add() returns void (throws on error)
       r.add('GET', '/users', 1);
     });
 
@@ -104,7 +86,7 @@ describe('Router', () => {
       expect(result).not.toBeNull();
       expect(result!.value).toBe(42);
       expect(result!.params).toEqual({});
-      expect(result!.meta.source).toBe('static');
+      expect(result!.meta.source).toBe(MatchSource.Static);
     });
 
     it('should match a dynamic param route after build', () => {
@@ -114,7 +96,7 @@ describe('Router', () => {
       expect(result).not.toBeNull();
       expect(result!.value).toBe(10);
       expect(result!.params.id).toBe('123');
-      expect(result!.meta.source).toBe('dynamic');
+      expect(result!.meta.source).toBe(MatchSource.Dynamic);
     });
 
     it('should return null for unregistered path', () => {
@@ -125,7 +107,7 @@ describe('Router', () => {
     });
 
     it('should return cached result on second match of same dynamic path', () => {
-      const r = buildWith([['GET', '/users/:id', 10]], { enableCache: true });
+      const r = buildWith([['GET', '/users/:id', 10]], {});
 
       const first = r.match('GET', '/users/1');
       const second = r.match('GET', '/users/1');
@@ -137,17 +119,16 @@ describe('Router', () => {
     });
 
     it('should return meta.source="cache" on cache hit', () => {
-      const r = buildWith([['GET', '/users/:id', 10]], { enableCache: true });
+      const r = buildWith([['GET', '/users/:id', 10]], {});
 
-      r.match('GET', '/users/1'); // first → dynamic
-      const cached = r.match('GET', '/users/1'); // second → cache
-
+      r.match('GET', '/users/1');
+      const cached = r.match('GET', '/users/1');
       expect(cached).not.toBeNull();
-      expect(cached!.meta.source).toBe('cache');
+      expect(cached!.meta.source).toBe(MatchSource.Cache);
     });
 
     it('should return null consistently for dynamic miss with cache', () => {
-      const r = buildWith([['GET', '/users/:id', 10]], { enableCache: true });
+      const r = buildWith([['GET', '/users/:id', 10]], {});
 
       const first = r.match('GET', '/posts/hello');
       const second = r.match('GET', '/posts/hello');
@@ -157,72 +138,26 @@ describe('Router', () => {
     });
   });
 
-  // ---- CA (Cache) ----
-
-  describe('cache', () => {
-    it('should clear hit and miss caches via clearCache()', () => {
-      const r = buildWith([['GET', '/users/:id', 10]], { enableCache: true });
-
-      // Warm up cache with a hit and a miss
-      r.match('GET', '/users/1'); // dynamic → hit cache
-      r.match('GET', '/users/1'); // cache hit
-      r.match('GET', '/nope/1'); // miss → miss cache
-
-      // Clear all caches
-      r.clearCache();
-
-      // After clear, dynamic route should re-match from trie (source: 'dynamic')
-      const result = r.match('GET', '/users/1');
-
-      expect(result).not.toBeNull();
-      expect(result!.meta.source).toBe('dynamic');
-    });
-
-    it('should be a no-op when cache is not enabled', () => {
-      const r = buildWith([['GET', '/users/:id', 10]]);
-
-      // Should not throw even when cache is disabled
-      r.clearCache();
-
-      const result = r.match('GET', '/users/1');
-
-      expect(result).not.toBeNull();
-    });
-  });
-
-  // ---- NE (Negative/Error) ----
-
   describe('negative', () => {
     it('should throw RouterError(router-sealed) when add() after build', () => {
       const r = buildWith([['GET', '/x', 1]]);
       const e = catchRouterError(() => r.add('GET', '/y', 2));
 
-      expect(e.data.kind).toBe('router-sealed');
+      expect(e.data.kind).toBe(RouterErrorKind.RouterSealed);
     });
 
     it('should throw RouterError(router-sealed) when addAll() after build', () => {
       const r = buildWith([['GET', '/x', 1]]);
       const e = catchRouterError(() => r.addAll([['GET', '/y', 2]]));
 
-      expect(e.data.kind).toBe('router-sealed');
+      expect(e.data.kind).toBe(RouterErrorKind.RouterSealed);
     });
 
-    it('should throw RouterError(not-built) when match() before build', () => {
+    it('should return null when match() called before build', () => {
       const r = makeRouter<number>();
       r.add('GET', '/x', 1);
 
-      const e = catchRouterError(() => r.match('GET', '/x'));
-
-      expect(e.data.kind).toBe('not-built');
-    });
-
-    it('should throw RouterError(path-too-long) when path exceeds maxPathLength', () => {
-      const r = buildWith([['GET', '/x', 1]], { maxPathLength: 10 });
-      const longPath = '/' + 'a'.repeat(20);
-
-      const e = catchRouterError(() => r.match('GET', longPath));
-
-      expect(e.data.kind).toBe('path-too-long');
+      expect(r.match('GET', '/x')).toBeNull();
     });
 
     it('should return null for unregistered method', () => {
@@ -232,29 +167,31 @@ describe('Router', () => {
       expect(result).toBeNull();
     });
 
-    it('should throw RouterError with registeredCount from addAll on duplicate', () => {
+    it('should report duplicate addAll entries during build validation', () => {
       const r = makeRouter<number>();
       r.add('GET', '/a', 1);
-
-      const e = catchRouterError(() => r.addAll([
+      r.addAll([
         ['POST', '/b', 2],
-        ['GET', '/a', 3], // duplicate → should fail
-      ]));
+        ['GET', '/a', 3],
+      ]);
 
-      expect(e.data.registeredCount).toBe(1);
+      const e = catchRouterError(() => r.build());
+      const data = expectErrorKind(e.data, RouterErrorKind.RouteValidation);
+      expect(data.errors[0]?.index).toBe(2);
+      expect(data.errors[0]?.error.kind).toBe(RouterErrorKind.RouteDuplicate);
     });
 
-    it('should throw RouterError when method array add has failure', () => {
+    it('should report method array duplicate during build validation', () => {
       const r = makeRouter<number>();
       r.add('GET', '/x', 1);
+      r.add(['GET', 'POST'], '/x', 2);
 
-      // Adding ['GET', 'POST'] to same path — GET will duplicate
-      expect(() => r.add(['GET', 'POST'], '/x', 2)).toThrow(RouterError);
+      const e = catchRouterError(() => r.build());
+      const data = expectErrorKind(e.data, RouterErrorKind.RouteValidation);
+      const getDuplicateKinds = data.errors.filter(issue => issue.method === 'GET').map(issue => issue.error.kind);
+      expect(getDuplicateKinds).toContain(RouterErrorKind.RouteDuplicate);
     });
-
   });
-
-  // ---- ED (Edge) ----
 
   describe('edge', () => {
     it('should add and match root path "/"', () => {
@@ -267,7 +204,7 @@ describe('Router', () => {
 
     it('should accept addAll with empty array', () => {
       const r = makeRouter<number>();
-      r.addAll([]); // should not throw
+      r.addAll([]);
     });
 
     it('should not error on second build() call (sealed no-op)', () => {
@@ -280,42 +217,16 @@ describe('Router', () => {
       expect(first).toBe(r);
       expect(second).toBe(r);
     });
-
-    it('should match path at exact maxPathLength', () => {
-      const maxLen = 30;
-      const path = '/' + 'a'.repeat(maxLen - 1); // exactly 30 chars
-      const r = makeRouter<number>({ maxPathLength: maxLen });
-      r.add('GET', path, 1);
-      r.build();
-
-      const result = r.match('GET', path);
-
-      expect(result).not.toBeNull();
-    });
-
-    it('should throw at maxPathLength+1', () => {
-      const maxLen = 30;
-      const path = '/' + 'a'.repeat(maxLen); // 31 chars > maxLen
-      const r = buildWith([['GET', '/x', 1]], { maxPathLength: maxLen });
-
-      const e = catchRouterError(() => r.match('GET', path));
-
-      expect(e.data.kind).toBe('path-too-long');
-    });
   });
-
-  // ---- CO (Corner) ----
 
   describe('corner', () => {
     it('should throw on add but allow match when sealed', () => {
       const r = buildWith([['GET', '/a', 1]]);
 
-      // add should throw
       const e = catchRouterError(() => r.add('POST', '/b', 2));
 
-      expect(e.data.kind).toBe('router-sealed');
+      expect(e.data.kind).toBe(RouterErrorKind.RouterSealed);
 
-      // match should work
       const matchResult = r.match('GET', '/a');
 
       expect(matchResult).not.toBeNull();
@@ -323,12 +234,8 @@ describe('Router', () => {
     });
 
     it('should apply combined preNormalize (caseSensitive:false + ignoreTrailingSlash)', () => {
-      const r = buildWith(
-        [['GET', '/users', 1]],
-        { caseSensitive: false, ignoreTrailingSlash: true },
-      );
+      const r = buildWith([['GET', '/users', 1]], { pathCaseSensitive: false, ignoreTrailingSlash: true });
 
-      // Trailing slash + uppercase → both normalized
       const result = r.match('GET', '/Users/');
 
       expect(result).not.toBeNull();
@@ -336,20 +243,15 @@ describe('Router', () => {
     });
 
     it('should return null from cache for previously missed path', () => {
-      const r = buildWith([['GET', '/users/:id', 1]], { enableCache: true });
+      const r = buildWith([['GET', '/users/:id', 1]], {});
 
-      // First miss → null stored in cache
       const miss1 = r.match('GET', '/nope/1');
-      // Second hit → from cache
       const miss2 = r.match('GET', '/nope/1');
 
       expect(miss1).toBeNull();
       expect(miss2).toBeNull();
     });
-
   });
-
-  // ---- ST (State Transition) ----
 
   describe('state transitions', () => {
     it('should follow full lifecycle: add → addAll → build → match', () => {
@@ -372,29 +274,25 @@ describe('Router', () => {
       r.add('GET', '/users/:id', 10);
       r.build();
 
-      // Match still works
       const result = r.match('GET', '/users/1');
 
       expect(result).not.toBeNull();
       expect(result!.value).toBe(10);
 
-      // Add blocked → sealed
       expect(() => r.add('GET', '/y', 2)).toThrow(RouterError);
     });
 
     it('should write cache entry on dynamic match hit', () => {
-      const r = buildWith([['GET', '/items/:id', 5]], { enableCache: true });
+      const r = buildWith([['GET', '/items/:id', 5]], {});
 
-      r.match('GET', '/items/42'); // dynamic → writes cache
-
-      const cached = r.match('GET', '/items/42'); // reads from cache
-
+      r.match('GET', '/items/42');
+      const cached = r.match('GET', '/items/42');
       expect(cached).not.toBeNull();
-      expect(cached!.meta.source).toBe('cache');
+      expect(cached!.meta.source).toBe(MatchSource.Cache);
     });
 
     it('should return null consistently on dynamic miss', () => {
-      const r = buildWith([['GET', '/items/:id', 5]], { enableCache: true });
+      const r = buildWith([['GET', '/items/:id', 5]], {});
 
       const miss1 = r.match('GET', '/nope/1');
       const miss2 = r.match('GET', '/nope/1');
@@ -419,16 +317,13 @@ describe('Router', () => {
     });
   });
 
-  // ---- ID (Idempotency) ----
-
   describe('idempotency', () => {
     it('should return same sealed state on build() called twice', () => {
       const r = makeRouter<number>();
       r.add('GET', '/x', 1);
 
       r.build();
-      r.build(); // second call no-op
-
+      r.build();
       const result = r.match('GET', '/x');
 
       expect(result).not.toBeNull();
@@ -456,12 +351,10 @@ describe('Router', () => {
       expect(first).not.toBeNull();
       expect(second).not.toBeNull();
       expect(first!.value).toBe(second!.value);
-      expect(first!.meta.source).toBe('static');
-      expect(second!.meta.source).toBe('static');
+      expect(first!.meta.source).toBe(MatchSource.Static);
+      expect(second!.meta.source).toBe(MatchSource.Static);
     });
   });
-
-  // ---- OR (Ordering) ----
 
   describe('ordering', () => {
     it('should match static route before dynamic when both exist', () => {
@@ -474,7 +367,7 @@ describe('Router', () => {
 
       expect(result).not.toBeNull();
       expect(result!.value).toBe('static-me');
-      expect(result!.meta.source).toBe('static');
+      expect(result!.meta.source).toBe(MatchSource.Static);
     });
 
     it('should follow match pipeline: static → cache → normalize → dynamic', () => {
@@ -483,40 +376,72 @@ describe('Router', () => {
           ['GET', '/static', 1],
           ['GET', '/dynamic/:id', 2],
         ],
-        { enableCache: true },
+        {},
       );
 
-      // Static route → source: 'static'
       const staticResult = r.match('GET', '/static');
 
       expect(staticResult).not.toBeNull();
-      expect(staticResult!.meta.source).toBe('static');
+      expect(staticResult!.meta.source).toBe(MatchSource.Static);
 
-      // Dynamic first hit → source: 'dynamic'
       const dynamicResult = r.match('GET', '/dynamic/1');
 
       expect(dynamicResult).not.toBeNull();
-      expect(dynamicResult!.meta.source).toBe('dynamic');
+      expect(dynamicResult!.meta.source).toBe(MatchSource.Dynamic);
 
-      // Dynamic second hit → source: 'cache'
       const cachedResult = r.match('GET', '/dynamic/1');
 
       expect(cachedResult).not.toBeNull();
-      expect(cachedResult!.meta.source).toBe('cache');
+      expect(cachedResult!.meta.source).toBe(MatchSource.Cache);
     });
 
-    it('should stop method array iteration at first error', () => {
+    it('should validate all expanded method array entries at build time', () => {
       const r = makeRouter<number>();
       r.add('GET', '/x', 1);
+      r.add(['GET', 'POST'], '/x', 2);
 
-      // ['GET', 'POST'] where GET is duplicate → error on first (GET)
-      expect(() => r.add(['GET', 'POST'], '/x', 2)).toThrow(RouterError);
-
-      // POST was NOT registered because GET failed first
-      r.build();
-      const postResult = r.match('POST', '/x');
-
-      expect(postResult).toBeNull();
+      const e = catchRouterError(() => r.build());
+      const data = expectErrorKind(e.data, RouterErrorKind.RouteValidation);
+      expect(data.errors).toHaveLength(1);
+      expect(data.errors[0]?.method).toBe('GET');
+      expect(r.match('POST', '/x')).toBeNull();
     });
+  });
+});
+
+describe('validateCacheSize', () => {
+  it('accepts an undefined input and returns the default 1000', () => {
+    expect(validateCacheSize(undefined)).toBe(1000);
+  });
+
+  it('returns the input value when it is a positive integer in range', () => {
+    expect(validateCacheSize(1)).toBe(1);
+    expect(validateCacheSize(2048)).toBe(2048);
+    expect(validateCacheSize(0x4000_0000)).toBe(0x4000_0000);
+  });
+
+  it('throws router-options-invalid for zero', () => {
+    expect(() => validateCacheSize(0)).toThrow(RouterError);
+  });
+
+  it('throws router-options-invalid for negative integers', () => {
+    expect(() => validateCacheSize(-1)).toThrow(RouterError);
+  });
+
+  it('throws router-options-invalid for non-integer values', () => {
+    expect(() => validateCacheSize(1.5)).toThrow(RouterError);
+  });
+
+  it('throws router-options-invalid for NaN', () => {
+    expect(() => validateCacheSize(Number.NaN)).toThrow(RouterError);
+  });
+
+  it('throws router-options-invalid for values above 2^30', () => {
+    expect(() => validateCacheSize(0x4000_0001)).toThrow(RouterError);
+  });
+
+  it('attaches kind=router-options-invalid to the thrown error', () => {
+    const err = catchRouterError(() => validateCacheSize(-1));
+    expect(err.data.kind).toBe(RouterErrorKind.RouterOptionsInvalid);
   });
 });

@@ -1,25 +1,11 @@
 interface CacheEntry<T> {
   key: string;
-  value: T | null;
+  value: T;
   used: boolean;
 }
 
-/**
- * Round up to the next power of 2.
- * Enables bitwise AND masking instead of modulo.
- */
 function nextPow2(n: number): number {
-  if (n <= 1) return 1;
-
-  let v = n - 1;
-
-  v |= v >>> 1;
-  v |= v >>> 2;
-  v |= v >>> 4;
-  v |= v >>> 8;
-  v |= v >>> 16;
-
-  return v + 1;
+  return n <= 1 ? 1 : 2 ** Math.ceil(Math.log2(n));
 }
 
 export class RouterCache<T> {
@@ -37,7 +23,7 @@ export class RouterCache<T> {
     this.index = new Map();
   }
 
-  get(key: string): T | null | undefined {
+  get(key: string): T | undefined {
     const idx = this.index.get(key);
 
     if (idx === undefined) {
@@ -55,7 +41,7 @@ export class RouterCache<T> {
     return entry.value;
   }
 
-  set(key: string, value: T | null): void {
+  set(key: string, value: T): void {
     const existing = this.index.get(key);
 
     if (existing !== undefined) {
@@ -77,15 +63,15 @@ export class RouterCache<T> {
       slot = this.evict();
     }
 
-    this.entries[slot] = { key, value, used: true };
+    const existingSlot = this.entries[slot];
+    if (existingSlot !== undefined) {
+      existingSlot.key = key;
+      existingSlot.value = value;
+      existingSlot.used = true;
+    } else {
+      this.entries[slot] = { key, value, used: true };
+    }
     this.index.set(key, slot);
-  }
-
-  clear(): void {
-    this.entries.fill(undefined);
-    this.index.clear();
-    this.hand = 0;
-    this.count = 0;
   }
 
   private evict(): number {

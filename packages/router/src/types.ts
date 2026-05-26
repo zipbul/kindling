@@ -1,113 +1,209 @@
-import type { HttpMethod } from '@zipbul/shared';
+/**
+ * How a successful {@link MatchOutput} was resolved. Surfaced via
+ * {@link MatchMeta.source} so the caller can reason about object
+ * identity and cache semantics.
+ */
+export enum MatchSource {
+  /**
+   * Literal-path route (no params). The returned {@link MatchOutput}
+   * is shared across calls and frozen — do not mutate. `===` identity
+   * holds across identical hits.
+   */
+  Static = 'static',
+  /**
+   * Dynamic match served from the per-method hit cache. The cached
+   * `params` object is frozen and reused across hits — do not mutate,
+   * and do not rely on per-call identity.
+   */
+  Cache = 'cache',
+  /**
+   * First-time resolution for a dynamic route. Each call returns a
+   * fresh {@link MatchOutput} with its own `params` object.
+   */
+  Dynamic = 'dynamic',
+}
 
+/**
+ * Discriminant for {@link RouterErrorData}. One value per failure mode
+ * the router can throw: 1 state-transition kind, 18 registration /
+ * validation kinds, and 2 options / batch kinds. There are no
+ * match-time kinds because `match()` does not throw `RouterError` —
+ * it returns `null` on misses. A built-in `URIError` from
+ * `decodeURIComponent` may still propagate on a captured `:param`
+ * slot that contains malformed percent-encoding.
+ */
+export enum RouterErrorKind {
+  /** `add()` / `addAll()` called after `build()`. */
+  RouterSealed = 'router-sealed',
+  /** Two routes register the same `(method, normalized-path)` pair. */
+  RouteDuplicate = 'route-duplicate',
+  /** Two routes collide at the same tree position with different shapes. */
+  RouteConflict = 'route-conflict',
+  /** A route is shadowed and can never be reached at match time. */
+  RouteUnreachable = 'route-unreachable',
+  /** Path or inline regex body failed to parse. */
+  RouteParse = 'route-parse',
+  /** Same `:name` appears twice in one route path. */
+  ParamDuplicate = 'param-duplicate',
+  /** More than 32 distinct HTTP methods registered. */
+  MethodLimit = 'method-limit',
+  /** Method string is empty. */
+  MethodEmpty = 'method-empty',
+  /** Method contains characters outside the RFC 7230 `token` grammar. */
+  MethodInvalidToken = 'method-invalid-token',
+  /** Path does not start with `/`. */
+  PathMissingLeadingSlash = 'path-missing-leading-slash',
+  /** Path contains `?` (query is the boundary's responsibility, not the router's). */
+  PathQuery = 'path-query',
+  /** Path contains `#` (fragment is client-side). */
+  PathFragment = 'path-fragment',
+  /** Path contains an ASCII control character. */
+  PathControlChar = 'path-control-char',
+  /** Path segment contains a character outside the RFC 3986 `pchar` set. */
+  PathInvalidPchar = 'path-invalid-pchar',
+  /** Path contains a malformed `%xx` percent-encoding. */
+  PathMalformedPercent = 'path-malformed-percent',
+  /** Path's percent-encoded bytes are not valid UTF-8. */
+  PathInvalidUtf8 = 'path-invalid-utf8',
+  /** Path contains `%2F` / `%2f` (encoded slash inside a segment). */
+  PathEncodedSlash = 'path-encoded-slash',
+  /** Path contains a `.` or `..` segment. */
+  PathDotSegment = 'path-dot-segment',
+  /** Path contains an empty segment (`//`), excluding the leading slash. */
+  PathEmptySegment = 'path-empty-segment',
+  /** A {@link RouterOptions} value was invalid (e.g. negative `cacheSize`). */
+  RouterOptionsInvalid = 'router-options-invalid',
+  /** `build()` aggregated multiple per-route failures; see `.errors`. */
+  RouteValidation = 'route-validation',
+}
+
+/** Options accepted by the `Router` constructor. All optional. */
 export interface RouterOptions {
+  /**
+   * Trailing-slash policy. Default `true` — collapses one trailing
+   * slash on registration and at match time, so `/a` and `/a/` resolve
+   * to the same route. Set `false` for strict matching where `/a` and
+   * `/a/` are distinct.
+   */
   ignoreTrailingSlash?: boolean;
-  caseSensitive?: boolean;
-  decodeParams?: boolean;
-  enableCache?: boolean;
+  /**
+   * Path case-sensitivity. Default `true` — `/Users` and `/users`
+   * are different routes. Set `false` to lowercase both registered
+   * paths and incoming match inputs before comparison.
+   */
+  pathCaseSensitive?: boolean;
+  /**
+   * Per-method hit-cache capacity. Default `1000`. Rounded up to the
+   * next power of two; bounded approximate-LRU eviction. Must be a
+   * positive integer in `[1, 2^30]`. Empty routers allocate no cache
+   * memory; caches are lazy per active method.
+   */
   cacheSize?: number;
-  maxSegmentLength?: number;
-  optionalParamBehavior?: OptionalParamBehavior;
-  regexSafety?: RegexSafetyOptions;
-  regexAnchorPolicy?: 'warn' | 'error' | 'silent';
-  onWarn?: (warning: RouterWarning) => void;
-  /** 경로 최대 길이. 기본값 2048. 초과 시 match()에서 즉시 throw RouterError 반환. */
-  maxPathLength?: number;
+  /**
+   * Shape of `params` when an optional `:name?` segment is missing.
+   * Default `true` — the key is omitted from `params`. Set `false` to
+   * write `params[name] = undefined` instead.
+   */
+  omitMissingOptional?: boolean;
 }
 
-export type OptionalParamBehavior = 'omit' | 'setUndefined' | 'setEmptyString';
-
-export interface RegexSafetyOptions {
-  mode?: 'error' | 'warn';
-  maxLength?: number;
-  forbidBacktrackingTokens?: boolean;
-  forbidBackreferences?: boolean;
-  maxExecutionMs?: number;
-  validator?: (pattern: string) => void;
-}
-
-
-export type PatternTesterFn = (value: string) => boolean;
-
+/** Captured path parameters keyed by name. Decoded `string` values. */
 export type RouteParams = Record<string, string | undefined>;
 
-// ── Error types ──
+/**
+ * One failing route inside a {@link RouterErrorKind.RouteValidation}
+ * aggregate. `index` is the position in the original `addAll()` batch
+ * (or `add()` call sequence).
+ */
+export interface RouteValidationIssue {
+  index: number;
+  method: string;
+  path: string;
+  error: RouterErrorData;
+}
 
 /**
- * 라우터 에러 종류 (discriminant).
- * 총 14개 — 상태 전이 2, 빌드타임 8, 매치타임 4.
+ * Structured payload carried by `RouterError.data`. Discriminated union
+ * over {@link RouterErrorKind} — narrow on `kind` to access
+ * kind-specific fields. `path`, `method`, and `registeredCount` are
+ * context fields the router attaches on a best-effort basis and are
+ * optional on every variant.
  */
-export type RouterErrKind =
-  // 상태 전이
-  | 'router-sealed'      // build() 후 add() 시도
-  | 'not-built'          // build() 전 match() 시도
-  // 빌드타임 — 등록
-  | 'route-duplicate'    // 동일 method+path 이미 존재
-  | 'route-conflict'     // wildcard/param/static 구조적 충돌
-  | 'route-parse'        // 패턴 문법 오류
-  | 'param-duplicate'    // 같은 경로 내 동일 이름 파라미터
-  | 'regex-unsafe'       // regex safety 검사 실패
-  | 'regex-anchor'       // anchor policy=error 시 ^/$ 포함
-  | 'method-limit'       // 32개 메서드 초과 (MethodRegistry)
-  // 매치타임
-  | 'segment-limit'      // maxSegmentLength 초과
-  | 'regex-timeout'      // 패턴 매칭 시간 초과
-  | 'path-too-long'      // maxPathLength 초과
-  | 'method-not-found';  // 한 번도 등록되지 않은 메서드로 match() 시도
-
-/**
- * Result 에러에 첨부되는 데이터.
- * `err<RouterErrData>({ kind, message, ... })` 형태로 사용.
- */
-export interface RouterErrData {
-  /** 에러 종류 (discriminant) */
-  kind: RouterErrKind;
-  /** 사람이 읽을 수 있는 상세 설명 */
-  message: string;
-  /** 문제가 된 전체 경로 (등록 시점 또는 매치 시점) */
+export type RouterErrorData = {
   path?: string;
-  /** 문제가 된 HTTP 메서드 */
   method?: string;
-  /** 문제가 된 개별 세그먼트 */
-  segment?: string;
-  /** 충돌 대상 (기존에 등록된 라우트 등) */
-  conflictsWith?: string;
-  /** 수정 제안 (가능한 경우) */
-  suggestion?: string;
-  /** addAll() fail-fast 시 에러 전까지 성공한 등록 수 */
   registeredCount?: number;
-}
+} & (
+  | { kind: RouterErrorKind.RouterSealed; message: string; suggestion: string }
+  | { kind: RouterErrorKind.RouterOptionsInvalid; message: string; suggestion: string }
+  | { kind: RouterErrorKind.RouteValidation; message: string; errors: RouteValidationIssue[] }
+  | { kind: RouterErrorKind.RouteDuplicate; message: string; suggestion: string }
+  | { kind: RouterErrorKind.RouteConflict; message: string; segment: string; conflictsWith: string; suggestion: string }
+  | { kind: RouterErrorKind.RouteUnreachable; message: string; segment: string; conflictsWith: string; suggestion: string }
+  | { kind: RouterErrorKind.RouteParse; message: string; segment?: string; suggestion: string }
+  | { kind: RouterErrorKind.ParamDuplicate; message: string; segment: string; suggestion: string }
+  | { kind: RouterErrorKind.PathQuery; message: string; suggestion: string }
+  | { kind: RouterErrorKind.PathFragment; message: string; suggestion: string }
+  | { kind: RouterErrorKind.PathEncodedSlash; message: string; suggestion: string }
+  | { kind: RouterErrorKind.PathDotSegment; message: string; suggestion: string }
+  | { kind: RouterErrorKind.PathEmptySegment; message: string; suggestion: string }
+  | { kind: RouterErrorKind.MethodLimit; message: string; method: string; suggestion: string }
+  | { kind: RouterErrorKind.MethodEmpty; message: string; suggestion: string }
+  | { kind: RouterErrorKind.MethodInvalidToken; message: string; method: string; suggestion: string }
+  | { kind: RouterErrorKind.PathMissingLeadingSlash; message: string; suggestion: string }
+  | { kind: RouterErrorKind.PathMalformedPercent; message: string; suggestion: string }
+  | { kind: RouterErrorKind.PathInvalidPchar; message: string; segment: string; suggestion: string }
+  | { kind: RouterErrorKind.PathControlChar; message: string; suggestion: string }
+  | { kind: RouterErrorKind.PathInvalidUtf8; message: string; suggestion: string }
+);
 
 /**
- * 라이브러리가 발행하는 경고 정보.
- * RouterOptions.onWarn 콜백으로 수신한다.
+ * Structural surface of a built router. `Router` implements this
+ * interface, and the type is exported so consumers can hold a router
+ * reference without nailing down the concrete class.
  */
-export interface RouterWarning {
-  kind: 'regex-unsafe' | 'regex-anchor';
-  message: string;
-  segment?: string;
+export interface RouterPublicApi<T> {
+  /** See `Router.add`. */
+  add(method: string | readonly string[], path: string, value: T): void;
+  /** See `Router.addAll`. */
+  addAll(entries: ReadonlyArray<readonly [string, string, T]>): void;
+  /** See `Router.build`. */
+  build(): RouterPublicApi<T>;
+  /** See `Router.match`. */
+  match(method: string, path: string): MatchOutput<T> | null;
+  /** See `Router.allowedMethods`. */
+  allowedMethods(path: string): readonly string[];
 }
 
-// ── Match output types ──
-
-/**
- * 매칭 메타 정보.
- * 디버깅/모니터링 용도로 매칭 소스를 알려준다.
- */
+/** Metadata attached to every {@link MatchOutput}. */
 export interface MatchMeta {
-  readonly source: 'static' | 'cache' | 'dynamic';
+  /** How the match was resolved; see {@link MatchSource}. */
+  readonly source: MatchSource;
 }
 
-/**
- * match() 성공 시 반환되는 결과.
- * add() 시 등록한 값(T)과 파라미터, 메타 정보를 포함한다.
- */
+/** Successful match result returned by {@link RouterPublicApi.match}. */
 export interface MatchOutput<T> {
-  /** add() 시 등록한 값 그대로 */
+  /** Value the matched route was registered with. */
   value: T;
-  /** 추출된 경로 파라미터 */
-  params: Record<string, string | undefined>;
-  /** 매칭 메타 정보 */
+  /**
+   * Captured path parameters. Param values are percent-decoded;
+   * wildcard captures are returned raw (slash-preserving). The object
+   * has a `null` prototype.
+   *
+   * For {@link MatchSource.Static} and {@link MatchSource.Cache}
+   * results, this object is frozen and shared across calls — do not
+   * mutate.
+   */
+  params: RouteParams;
+  /** How the match was resolved; see {@link MatchMeta}. */
   meta: MatchMeta;
 }
 
+export interface MatchState {
+  handlerIndex: number;
+  paramCount: number;
+  paramOffsets: Int32Array;
+}
+
+export type MatchFn = (url: string, state: MatchState) => boolean;
+export type DecoderFn = (raw: string) => string;

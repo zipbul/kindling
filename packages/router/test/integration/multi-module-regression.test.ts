@@ -58,6 +58,22 @@ describe('subtreeShapesEqual: terminal-store presence (C-03/04/05/06)', () => {
     expect(r.match('GET', '/num-0/abc')).toBeNull();
   });
 
+  it('codegen warmup traverses a multi-static fan-out under a shared dynamic prefix', () => {
+    // Dynamic routes (each ends in :id) sharing a prefix with 4 static branches put
+    // a staticChildren map at /api, which the codegen JIT-warmup path walks.
+    const r = new Router<string>();
+    r.add('GET', '/api/users/:id', 'u');
+    r.add('GET', '/api/posts/:id', 'p');
+    r.add('GET', '/api/comments/:id', 'c');
+    r.add('GET', '/api/tags/:id', 't');
+    r.build();
+
+    expect(r.match('GET', '/api/users/1')?.value).toBe('u');
+    expect(r.match('GET', '/api/posts/2')?.value).toBe('p');
+    expect(r.match('GET', '/api/comments/3')?.value).toBe('c');
+    expect(r.match('GET', '/api/tags/4')?.value).toBe('t');
+  });
+
   it('does not factor sibling tenants that differ only in param name (each keeps its own param key)', () => {
     const r = new Router<string>();
     // 1499 :id siblings plus one :slug sibling — same regex/shape, different param name.

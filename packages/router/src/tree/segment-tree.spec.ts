@@ -153,6 +153,38 @@ describe('insertParamPart', () => {
     const conflict = expectErrorKind(data, RouterErrorKind.RouteConflict);
     expect(conflict.conflictsWith).toBe('*rest');
   });
+
+  it('returns route-conflict when a same-name sibling has a conflicting regex pattern', () => {
+    const root = createSegmentNode();
+    const cache = newCache();
+    insertParamPart(root, { type: PathPartType.Param, name: 'id', pattern: '\\d+', optional: false }, cache, 0, newUndo());
+    const out = insertParamPart(
+      root,
+      { type: PathPartType.Param, name: 'id', pattern: '[a-z]+', optional: false },
+      cache,
+      0,
+      newUndo(),
+    );
+    const conflict = expectErrorKind(expectErrorData(out), RouterErrorKind.RouteConflict);
+    expect(conflict.segment).toBe('id');
+    expect(conflict.conflictsWith).toBe(':id(\\d+)');
+  });
+
+  it('returns route-conflict for a distinct later param made unreachable by a pattern-less earlier sibling from another route', () => {
+    const root = createSegmentNode();
+    const cache = newCache();
+    insertParamPart(root, { type: PathPartType.Param, name: 'a', pattern: null, optional: false }, cache, 0, newUndo());
+    const out = insertParamPart(
+      root,
+      { type: PathPartType.Param, name: 'b', pattern: null, optional: false },
+      cache,
+      1,
+      newUndo(),
+    );
+    const conflict = expectErrorKind(expectErrorData(out), RouterErrorKind.RouteConflict);
+    expect(conflict.segment).toBe('b');
+    expect(conflict.conflictsWith).toBe('a');
+  });
 });
 
 describe('attachWildcardTerminal', () => {

@@ -1,7 +1,13 @@
 export class IdentityRegistry {
-  private readonly objectIds = new WeakMap<object, number>();
-  private readonly primitiveIds = new Map<string, number>();
-  private nextId = 0;
+  private readonly objectIds: WeakMap<object, number>;
+  private readonly primitiveIds: Map<string, number>;
+  private nextId: number;
+
+  constructor() {
+    this.objectIds = new WeakMap<object, number>();
+    this.primitiveIds = new Map<string, number>();
+    this.nextId = 0;
+  }
 
   idFor(value: unknown): number {
     if (value === null) {

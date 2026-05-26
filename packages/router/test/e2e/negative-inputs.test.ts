@@ -112,6 +112,23 @@ describe('build() rejects malformed registration input', () => {
     expect(() => r.build()).toThrow(RouterError);
   });
 
+  it('throws RouterError when a param and a star wildcard collide at the same segment position', () => {
+    const r = new Router<string>();
+
+    r.add('GET', '/a/:p', 'param');
+    r.add('GET', '/a/*wild', 'wild');
+    expect(() => r.build()).toThrow(RouterError);
+  });
+
+  it('throws RouterError on a regex body with balanced parens but invalid content (compile failure)', () => {
+    const r = new Router<string>();
+
+    // `([` passes the parser's paren-balance/anchor checks but `new RegExp` throws,
+    // so the segment-tree's resolveOrCompileTester is the sole catcher.
+    r.add('GET', '/x/:id([)', 'h');
+    expect(() => r.build()).toThrow(RouterError);
+  });
+
   it('throws RouterError on wildcard not at end', () => {
     const r = new Router<string>();
 

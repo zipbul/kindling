@@ -1,6 +1,6 @@
 {
   "name": "@zipbul/router",
-  "version": "0.2.3",
+  "version": "1.0.0",
   "description": "High-performance segment-tree URL router for Bun",
   "keywords": [
     "bun",
